@@ -114,8 +114,11 @@ pub struct IbusEngineService {
     last_surrounding_word: String,
     /// Các trạng thái cũ của từ đang sửa mà app có thể báo lại trễ.
     stale_words: VecDeque<String>,
+    /// Loại ô nhập gần nhất; ibus-daemon không gửi lại nếu giá trị không đổi khi focus quay về.
+    content_kind: FieldKind,
     supports_preedit: bool,
     supports_surrounding: bool,
+    client_preedit: bool,
 }
 
 fn merge_config_macros(base: &Config, file_macros: &HashMap<String, String>) -> Config {
@@ -151,8 +154,10 @@ impl IbusEngineService {
             pending_commit_suffix: None,
             last_surrounding_word: String::new(),
             stale_words: VecDeque::new(),
+            content_kind: FieldKind::Text,
             supports_preedit: true,
             supports_surrounding: true,
+            client_preedit: true,
         }
     }
 
@@ -287,13 +292,19 @@ impl IbusEngineService {
             5 => FieldKind::Url,
             6 => FieldKind::Email,
             8 => FieldKind::Password,
+            10 => FieldKind::Terminal,
             _ => FieldKind::Text,
         };
         debug_log!("SET_CONTENT_TYPE purpose={purpose} -> {kind:?}");
+        if kind == self.content_kind && kind == self.controller.session().field_kind() {
+            return;
+        }
+        self.content_kind = kind;
         self.holding_eaten_backspace = false;
         self.pending_commit_suffix = None;
         let effects = self.controller.set_field_kind(kind);
         self.apply_effects(effects, 0, 0, 0);
+        self.sync_output_mode();
     }
 
     /// Cập nhật khả năng của ứng dụng đích từ `SetCapabilities(caps)`
@@ -304,21 +315,36 @@ impl IbusEngineService {
         self.supports_surrounding = (caps & IBUS_CAP_SURROUNDING_TEXT) != 0;
         // Chỉ chuyển sang OutputMode::Replace khi client tắt inline preedit NHƯNG hỗ trợ surrounding text;
         // nếu thiếu cả hai, giữ OutputMode::Preedit để ibus-daemon hiển thị cửa sổ preedit nổi.
-        let use_preedit = caps == 0 || (caps & IBUS_CAP_PREEDIT_TEXT) != 0 || !self.supports_surrounding;
+        self.client_preedit =
+            caps == 0 || (caps & IBUS_CAP_PREEDIT_TEXT) != 0 || !self.supports_surrounding;
         debug_log!(
-            "SET_CAPABILITIES caps={caps:#x} use_preedit={use_preedit} surrounding={}",
+            "SET_CAPABILITIES caps={caps:#x} preedit={} surrounding={}",
+            self.client_preedit,
             self.supports_surrounding
         );
+        self.sync_output_mode();
+        if !self.supports_surrounding {
+            self.pending_commit_suffix = None;
+            if self.controller.session().is_adopted() {
+                self.drop_adopted_word();
+            } else {
+                self.forget_surrounding();
+            }
+        }
+    }
+
+    /// Terminal luôn dùng Preedit vì không xoá lại được chữ đã chốt.
+    fn sync_output_mode(&mut self) {
+        let use_preedit = self.client_preedit || self.content_kind == FieldKind::Terminal;
         if use_preedit != self.supports_preedit {
             self.supports_preedit = use_preedit;
             let mode = if use_preedit { OutputMode::Preedit } else { OutputMode::Replace };
             self.controller.set_allow_unverified_replace(!use_preedit);
             let effects = self.controller.set_output_mode(mode);
             self.apply_effects(effects, 0, 0, 0);
-        }
-        if !self.supports_surrounding {
-            self.pending_commit_suffix = None;
-            self.controller.set_surrounding_utf16(None, 0, 0);
+            if use_preedit && self.content_kind == FieldKind::Terminal {
+                self.forget_surrounding();
+            }
         }
     }
 
@@ -455,6 +481,8 @@ impl IbusEngineService {
         self.pending_commit_suffix = None;
         self.reload_config_if_needed(false);
         let effects = self.controller.focus_changed(app_id);
+        self.apply_effects(effects, 0, 0, 0);
+        let effects = self.controller.set_field_kind(self.content_kind);
         self.apply_effects(effects, 0, 0, 0);
         self.forget_surrounding();
     }
@@ -1070,5 +1098,132 @@ mod tests {
             let sigs = svc.drain_signals();
             assert_eq!(sigs.first(), Some(&IbusSignal::CommitText { text: "a".into() }), "{keyval:#x}");
         }
+    }
+
+    /// Gõ `keys`, rồi nhấn/nhả Backspace `n` lần trên app mô phỏng; trả về chữ còn lại sau mỗi lần.
+    fn type_then_backspace(
+        svc: &mut IbusEngineService,
+        keys: &str,
+        n: usize,
+        surrounding: bool,
+    ) -> Vec<String> {
+        let mut screen = String::new();
+        let mut press = |svc: &mut IbusEngineService, keyval: u32| {
+            let handled = svc.process_key_event(keyval, 14, 0);
+            for sig in svc.drain_signals() {
+                match sig {
+                    IbusSignal::CommitText { text } => screen.push_str(&text),
+                    IbusSignal::DeleteSurroundingText { nchars, .. } => {
+                        assert!(surrounding, "client không hỗ trợ surrounding");
+                        for _ in 0..nchars {
+                            screen.pop();
+                        }
+                    }
+                    IbusSignal::ForwardKeyEvent { state: 0, .. } => {
+                        screen.pop();
+                    }
+                    _ => {}
+                }
+            }
+            if !handled {
+                match keyval {
+                    0xff08 => {
+                        screen.pop();
+                    }
+                    _ => screen.extend(char::from_u32(keyval)),
+                }
+            }
+            let _ = svc.process_key_event(keyval, 14, IBUS_RELEASE_MASK);
+            if surrounding {
+                let c = screen.chars().count() as u32;
+                svc.set_surrounding_text(&screen, c, c);
+            }
+            screen.clone()
+        };
+        for ch in keys.chars() {
+            press(svc, ch as u32);
+        }
+        (0..n).map(|_| press(svc, 0xff08)).collect()
+    }
+
+    #[test]
+    fn escaped_word_deletes_cleanly_after_restore() {
+        for surrounding in [true, false] {
+            let mut svc = new_svc();
+            if surrounding {
+                svc.set_surrounding_text("", 0, 0);
+            } else {
+                svc.set_capabilities(1);
+            }
+            let got = type_then_backspace(&mut svc, "exxit ", 5, surrounding);
+            assert_eq!(got, ["exit", "exi", "ex", "e", ""], "surrounding={surrounding}");
+        }
+    }
+
+    #[test]
+    fn restore_without_surrounding_never_deletes_or_duplicates() {
+        for with_caps in [true, false] {
+            // with_caps: client khai báo hỗ trợ nhưng chưa từng gửi SetSurroundingText
+            let mut svc = new_svc();
+            svc.set_capabilities(if with_caps { 1 | 1 << 5 } else { 1 });
+            let got = type_then_backspace(&mut svc, "tieengs ", 6, false);
+            assert_eq!(got, ["tiếng", "tiến", "tiế", "ti", "t", ""], "with_caps={with_caps}");
+            let mut svc = new_svc();
+            svc.set_capabilities(if with_caps { 1 | 1 << 5 } else { 1 });
+            type_then_backspace(&mut svc, "tieeng ", 1, false);
+            svc.process_key_event(b's' as u32, 31, 0);
+            assert!(!has_delete(&svc.drain_signals()));
+        }
+    }
+
+    #[test]
+    fn losing_surrounding_capability_drops_adopted_word() {
+        let mut svc = new_svc();
+        svc.set_surrounding_text("tiêng", 5, 5);
+        assert!(svc.process_key_event(b's' as u32, 31, 0));
+        let _ = svc.drain_signals();
+        svc.set_capabilities(1);
+        assert!(!svc.controller.session().is_adopted());
+        let _ = svc.process_key_event(b'f' as u32, 33, 0);
+        assert!(!has_delete(&svc.drain_signals()));
+    }
+
+    #[test]
+    fn terminal_content_type_is_safe_and_survives_refocus() {
+        let mut svc = new_svc();
+        svc.set_content_type(10, 0);
+        svc.focus_out();
+        svc.focus_in(None);
+        assert_eq!(svc.controller.session().field_kind(), FieldKind::Terminal);
+
+        // Surrounding giả không được gây xoá chữ
+        svc.set_surrounding_text("tiêng", 5, 5);
+        assert!(svc.process_key_event(b's' as u32, 31, 0));
+        assert!(!has_delete(&svc.drain_signals()));
+
+        // ContentType lặp lại không chốt từ dở dang
+        svc.set_content_type(10, 0);
+        assert!(svc.drain_signals().is_empty());
+
+        // Escape: chốt chữ đang thấy rồi tới chương trình
+        assert!(svc.process_key_event(0xff1b, 1, 0));
+        let sigs = svc.drain_signals();
+        assert_eq!(sigs[0], IbusSignal::CommitText { text: "s".into() });
+        assert!(sigs.contains(&IbusSignal::ForwardKeyEvent { keyval: 0xff1b, keycode: 1, state: 0 }));
+
+        // Thiếu preedit vẫn không chuyển sang Replace trong terminal; rời terminal thì có
+        svc.set_capabilities(1 << 5);
+        assert!(svc.supports_preedit());
+        svc.set_content_type(0, 0);
+        assert!(!svc.supports_preedit());
+    }
+
+    #[test]
+    fn password_field_survives_refocus() {
+        let mut svc = new_svc();
+        svc.set_content_type(8, 0);
+        svc.focus_out();
+        svc.focus_in(None);
+        assert!(!svc.process_key_event(b'a' as u32, 30, 0));
     }
 }

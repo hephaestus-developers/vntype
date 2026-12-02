@@ -252,11 +252,17 @@ impl AdapterController {
         }
     }
 
+    fn ignores_surrounding(&self) -> bool {
+        self.session.mode() == OutputMode::Preedit && field_policy::is_terminal(self.session.field_kind())
+    }
+
     /// Cập nhật ảnh chụp nhanh văn bản xung quanh con trỏ (theo toạ độ đơn vị mã UTF-16).
     ///
     /// Nếu đang có vùng chọn (`cursor_utf16 != anchor_utf16`) hoặc con trỏ đang đứng giữa từ,
     /// hàm tự động ẩn `surrounding_before` khỏi engine để ngăn việc nạp nhầm một tiền tố cụt.
     pub fn set_surrounding_utf16(&mut self, text: Option<&str>, cursor_utf16: u32, anchor_utf16: u32) {
+        // Surrounding của terminal không đáng tin: có thể là chữ của dấu nhắc lệnh hay ô nhập trước.
+        let text = text.filter(|_| !self.ignores_surrounding());
         let Some(text) = text else {
             self.surrounding = None;
             self.shared.0.borrow_mut().surrounding_before = None;
@@ -283,7 +289,7 @@ impl AdapterController {
 
     /// Cập nhật văn bản ngay trước con trỏ khi nền tảng chỉ cung cấp chuỗi phía trước con trỏ.
     pub fn set_surrounding_before_only(&mut self, before_cursor: Option<&str>) {
-        match before_cursor {
+        match before_cursor.filter(|_| !self.ignores_surrounding()) {
             Some(before) => {
                 let len_u16 = utf16_len(before);
                 self.surrounding = Some(FullSurrounding {
@@ -395,6 +401,10 @@ impl AdapterController {
     /// Nếu chuyển sang trường nhạy cảm/bị tắt (`Password`, `Number`, `Email`), vùng văn bản đang soạn dở
     /// sẽ bị xoá sạch mà không chốt vào trường mới.
     pub fn set_field_kind(&mut self, kind: FieldKind) -> Vec<Effect> {
+        // Ứng dụng có thể gửi lại cùng một loại ô; không được chốt từ đang gõ dở.
+        if kind == self.session.field_kind() {
+            return Vec::new();
+        }
         let was_disabled = field_policy::is_disabled(self.session.field_kind());
         let now_disabled = field_policy::is_disabled(kind);
         if now_disabled && !was_disabled {
@@ -409,6 +419,9 @@ impl AdapterController {
         let was_adopted = self.session.is_adopted();
         let act = self.session.set_field_kind(kind);
         effects.extend(self.translate_action(act, &before, was_adopted, None));
+        if field_policy::is_terminal(kind) {
+            self.set_surrounding_utf16(None, 0, 0);
+        }
         effects
     }
 
@@ -514,7 +527,7 @@ impl AdapterController {
             surrounding: snapshot,
             allow_unverified_replace: self.allow_unverified_replace,
         };
-        let fallback = if self.allow_unverified_replace || was_adopted {
+        let fallback = if self.allow_unverified_replace || (was_adopted && snapshot.is_some()) {
             ReplaceFallback::Always
         } else if snapshot.is_some() {
             ReplaceFallback::StaleSurrounding
@@ -763,5 +776,23 @@ mod tests {
         let effects = ctrl.set_field_kind(FieldKind::Password);
         assert!(!ctrl.is_busy());
         assert_eq!(effects, vec![Effect::ClearPreedit]);
+    }
+
+    #[test]
+    fn terminal_ignores_surrounding_and_repeated_field_kind() {
+        let mut ctrl = AdapterController::new(Config::default(), OutputMode::Preedit);
+        ctrl.set_surrounding_utf16(Some("tiêng"), 5, 5);
+        let _ = ctrl.set_field_kind(FieldKind::Terminal);
+        ctrl.process_key(KeyEvent::ch('t'), 1);
+        assert!(ctrl.set_field_kind(FieldKind::Terminal).is_empty());
+        assert_eq!(ctrl.display_text(), "t");
+        ctrl.flush();
+
+        ctrl.set_surrounding_utf16(Some("tiêng"), 5, 5);
+        let effects = ctrl.process_key(KeyEvent::ch('s'), 1);
+        assert_eq!(
+            effects,
+            vec![Effect::SetPreedit { text: "s".into(), cursor_utf16: 1, cursor_bytes: 1 }]
+        );
     }
 }

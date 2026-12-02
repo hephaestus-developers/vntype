@@ -6,7 +6,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
-use vntype_core::{Composer, InputMethodSpec, MAX_RAW, Status, TELEX, TransformOptions, diff, rebuild};
+use vntype_core::{Composer, InputMethodSpec, MAX_RAW, TELEX, TransformOptions, diff, rebuild};
 use vntype_syllable::upper;
 
 use crate::macro_table::{expand_single_macro, match_phrase_macro};
@@ -195,6 +195,7 @@ struct LastWord {
     raw: Vec<char>,
     word: String,
     literal: bool,
+    escaped: bool,
     sep: char,
 }
 
@@ -392,6 +393,12 @@ impl ImeSession {
             }
         }
         res.text
+    }
+
+    /// Terminal không cho sửa chữ đã chốt, nên ở chế độ Preedit không được nạp lại từ cũ.
+    fn can_edit_committed(&self) -> bool {
+        self.mode != OutputMode::Preedit
+            || (self.field != FieldKind::Terminal && self.ports.surrounding.before_cursor(1).is_some())
     }
 
     fn smart_caps_literal(&self) -> bool {
@@ -678,7 +685,7 @@ impl ImeSession {
     fn letter(&mut self, key: char) -> Action {
         let mut ch = key;
         if self.raw.is_empty() {
-            if self.cap_next {
+            if self.cap_next && self.field != FieldKind::Terminal {
                 ch = upper(ch);
             }
             self.cap_next = false;
@@ -706,7 +713,7 @@ impl ImeSession {
         if let Some(p) = self.profile.edit_previous_word {
             allowed = allowed && p;
         }
-        if !allowed || !self.adopt_allowed {
+        if !allowed || !self.adopt_allowed || !self.can_edit_committed() {
             return;
         }
         let before = match self.ports.surrounding.before_cursor(MAX_RAW + 1) {
@@ -761,10 +768,13 @@ impl ImeSession {
             if let Some(last) = self.last.take()
                 && restore_after_space
                 && last.sep.len_utf8() > 0
+                // Preedit: từ đã nằm trong app, chỉ sửa được khi app cung cấp surrounding text
+                && self.can_edit_committed()
             {
                 self.raw = last.raw;
                 self.word = last.word;
                 self.literal = last.literal;
+                self.escaped = last.escaped;
                 self.adopted = if self.mode == OutputMode::Preedit {
                     Some((self.word.clone(), self.raw.len()))
                 } else {
@@ -782,43 +792,13 @@ impl ImeSession {
             return act;
         }
         let was_adopted = self.adopted.is_some();
-        if self.literal
-            && self.raw.len() >= 2
-            && self.raw[self.raw.len() - 1].eq_ignore_ascii_case(&self.raw[self.raw.len() - 2])
-        {
-            let candidate: Vec<char> = self.raw[..self.raw.len() - 1].to_vec();
-            let probe = Composer::with_raw(self.im(), self.opt(), &candidate);
-            let res = probe.result(false);
-            self.adopted = None;
-            self.composer = None;
-            self.raw = candidate;
-            self.literal = res.restored;
-            self.escaped = false;
-            return self.show_after_backspace(was_adopted);
-        }
-        let raw = if self.escaped || !self.literal {
-            rebuild(&target, self.im(), &self.opt())
-        } else if self.raw.iter().collect::<String>() == self.word
-            && !self.ports.dictionary.is_english(&self.word.to_lowercase())
-        {
-            let candidate: Vec<char> = self.raw[..self.raw.len() - 1].to_vec();
-            let probe = Composer::with_raw(self.im(), self.opt(), &candidate);
-            let res = probe.result(false);
-            if !res.restored && res.text != target && res.status != Status::Invalid {
-                Some(candidate)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        // Từ literal giữ nguyên chữ đang thấy. Từ escaped chỉ được dựng lại nếu cho đúng `target`.
+        // `escaped` được giữ tới hết từ để các lần Backspace sau không tự ghép dấu lại.
+        let raw = if self.literal { None } else { rebuild(&target, self.im(), &self.opt()) };
         self.adopted = None;
+        self.composer = None;
         match raw {
-            Some(r) => {
-                self.raw = r;
-                self.literal = false;
-                self.escaped = false;
-            }
+            Some(r) => self.raw = r,
             None => {
                 self.raw = t;
                 self.literal = true;
@@ -830,6 +810,12 @@ impl ImeSession {
     fn escape(&mut self) -> Action {
         if self.raw.is_empty() {
             return Action::PassThrough;
+        }
+        if self.field == FieldKind::Terminal {
+            // Chương trình như Vim cần nhận Escape: chốt chữ đang thấy rồi chuyển phím tiếp.
+            self.last = None;
+            self.adopt_allowed = false;
+            return self.boundary_passthrough();
         }
         let raw: String = self.raw.iter().collect();
         self.finish(raw, None, false)
@@ -895,6 +881,7 @@ impl ImeSession {
                 raw: self.raw.clone(),
                 word: self.word.clone(),
                 literal: self.literal,
+                escaped: self.escaped,
                 sep: s,
             }),
             _ => None,
@@ -1057,5 +1044,64 @@ mod tests {
         type_str(&mut s, "ko");
         let act = s.process_key(&KeyEvent::ch(' '));
         assert_eq!(act, Action::Replace { delete_before: 2, insert: "không".into(), pass_key: true });
+    }
+
+    #[test]
+    fn escaped_word_backspaces_cleanly() {
+        for mode in [OutputMode::Preedit, OutputMode::Replace] {
+            for restore in [true, false] {
+                let (mut s, surr) = make_session(Config::default(), mode, None);
+                type_str(&mut s, "exxit");
+                assert_eq!(s.display(), "exit");
+                if restore {
+                    s.process_key(&KeyEvent::ch(' '));
+                    *surr.borrow_mut() = "exit ".into();
+                    assert_eq!(s.process_key(&KeyEvent::new(Key::Backspace)), Action::PassThrough);
+                    assert!(s.escaped);
+                }
+                for want in ["exi", "ex", "e", ""] {
+                    s.process_key(&KeyEvent::new(Key::Backspace));
+                    assert_eq!(s.display(), want, "{mode:?} restore={restore}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literal_word_backspace_never_recomposes() {
+        for keys in ["exi", "vieetjt", "vieetjtt"] {
+            let (mut s, _) = make_session(Config::default(), OutputMode::Preedit, None);
+            type_str(&mut s, keys);
+            s.literal = true;
+            s.word = s.raw_string();
+            for n in (0..keys.len()).rev() {
+                s.process_key(&KeyEvent::new(Key::Backspace));
+                assert_eq!(s.display(), keys[..n]);
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_passes_escape_and_never_edits_committed_text() {
+        let cfg = Config { auto_capitalize: true, ..Config::default() };
+        let (mut s, surr) = make_session(cfg, OutputMode::Preedit, None);
+        s.set_field_kind(FieldKind::Terminal);
+        type_str(&mut s, "tieengs");
+        let esc = s.process_key(&KeyEvent::new(Key::Escape));
+        assert_eq!(esc, Action::Commit { text: "tiếng".into(), pass_key: true });
+
+        // Không nạp lại từ dù có surrounding
+        type_str(&mut s, "tieeng ");
+        *surr.borrow_mut() = "tiêng ".into();
+        s.process_key(&KeyEvent::new(Key::Backspace));
+        *surr.borrow_mut() = "tiêng".into();
+        assert!(!s.is_adopted());
+        s.process_key(&KeyEvent::ch('s'));
+        assert!(!s.is_adopted());
+
+        // Không tự viết hoa lệnh sau Enter
+        s.process_key(&KeyEvent::new(Key::Enter));
+        s.process_key(&KeyEvent::ch('l'));
+        assert_eq!(s.display(), "l");
     }
 }
