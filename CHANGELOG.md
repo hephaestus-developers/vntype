@@ -6,6 +6,8 @@ Tất cả thay đổi đáng chú ý của **VNType** được ghi lại tại 
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-02
+
 ### Fixed
 
 - **Linux (`vntype-ibus`)**:
@@ -108,7 +110,8 @@ Tất cả thay đổi đáng chú ý của **VNType** được ghi lại tại 
 - Chuyển giao diện cài đặt Windows từ `eframe` sang Win32 API thuần siêu nhẹ.
 - Áp dụng quy tắc phiên bản `{year}.{month}.{number}` bắt đầu từ `2026.11.0`.
 
-[unreleased]: https://github.com/hephaestus-developers/vntype/compare/v2026.11.5...HEAD
+[unreleased]: https://github.com/hephaestus-developers/vntype/compare/v2026.12.1...HEAD
+[2026.12.1]: https://github.com/hephaestus-developers/vntype/compare/v2026.11.5...v2026.12.1
 [2026.11.5]: https://github.com/hephaestus-developers/vntype/compare/v2026.11.4...v2026.11.5
 [2026.11.4]: https://github.com/hephaestus-developers/vntype/compare/v2026.11.3...v2026.11.4
 [2026.11.3]: https://github.com/hephaestus-developers/vntype/compare/v2026.11.2...v2026.11.3
