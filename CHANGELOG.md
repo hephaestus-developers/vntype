@@ -6,6 +6,16 @@ Tất cả thay đổi đáng chú ý của **VNType** được ghi lại tại 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux (`vntype-ibus`)**:
+  - Nhận `ContentType` qua thuộc tính D-Bus để tắt bộ gõ trong ô mật khẩu; nhận `Destroy` qua `org.freedesktop.IBus.Service` để engine được giải phóng.
+  - Không sửa/xoá nhầm chữ khi con trỏ rời từ đang sửa hoặc khi đổi ô nhập.
+  - Xử lý lệnh D-Bus theo đúng thứ tự; phát ngay tín hiệu sau `SetCapabilities`.
+  - Chốt từ khi nhấn phím chức năng và `Shift+Tab`; không chèn sai ký tự với keysym cũ; thêm `KP_Equal`.
+  - Menu không ghi đè cấu hình vừa đổi từ bên ngoài; không để lại tiến trình zombie; sửa `--xml`.
+  - Log debug không ghi phím mật khẩu và được tạo với quyền chỉ chủ sở hữu đọc.
+
 ## [2026.11.5] - 2026-11-28
 
 ### Fixed

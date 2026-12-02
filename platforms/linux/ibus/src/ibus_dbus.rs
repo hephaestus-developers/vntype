@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use serde::{Deserialize, Serialize};
 use vntype_config::{Config, ToneStyle, UnicodeForm};
@@ -110,7 +110,9 @@ struct ActorHandle {
     reply_rx: mpsc::Receiver<EngineReply>,
 }
 
-fn spawn_engine_actor(config_path: PathBuf) -> Mutex<Option<ActorHandle>> {
+type SharedActor = Arc<Mutex<Option<ActorHandle>>>;
+
+fn spawn_engine_actor(config_path: PathBuf) -> SharedActor {
     let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCmd>();
     let (reply_tx, reply_rx) = mpsc::sync_channel::<EngineReply>(1);
     std::thread::spawn(move || {
@@ -154,17 +156,35 @@ fn spawn_engine_actor(config_path: PathBuf) -> Mutex<Option<ActorHandle>> {
                 }
                 EngineCmd::SetCapabilities { caps } => {
                     svc.set_capabilities(caps);
+                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
                 }
             }
         }
     });
-    Mutex::new(Some(ActorHandle { cmd_tx, reply_rx }))
+    Arc::new(Mutex::new(Some(ActorHandle { cmd_tx, reply_rx })))
 }
 
 struct DbusEngine {
-    actor: Mutex<Option<ActorHandle>>,
-    path: OwnedObjectPath,
+    actor: SharedActor,
     supports_surrounding: AtomicBool,
+}
+
+/// Giao diện `org.freedesktop.IBus.Service`: nơi `ibus-daemon` gọi `Destroy` để huỷ engine.
+struct DbusService {
+    actor: SharedActor,
+    path: OwnedObjectPath,
+}
+
+#[zbus::interface(name = "org.freedesktop.IBus.Service")]
+impl DbusService {
+    async fn destroy(&self, #[zbus(connection)] conn: &zbus::Connection) {
+        if let Ok(mut guard) = self.actor.lock() {
+            guard.take();
+        }
+        let server = conn.object_server();
+        let _ = server.remove::<DbusEngine, _>(&self.path).await;
+        let _ = server.remove::<DbusService, _>(&self.path).await;
+    }
 }
 
 impl DbusEngine {
@@ -208,7 +228,8 @@ impl DbusEngine {
     }
 }
 
-#[zbus::interface(name = "org.freedesktop.IBus.Engine")]
+// `spawn = false`: giữ đúng thứ tự các lệnh (phím, surrounding, focus) như ibus-daemon gửi.
+#[zbus::interface(name = "org.freedesktop.IBus.Engine", spawn = false)]
 impl DbusEngine {
     async fn process_key_event(
         &self,
@@ -300,10 +321,18 @@ impl DbusEngine {
         Ok(())
     }
 
-    fn set_capabilities(&self, caps: u32) {
+    async fn set_capabilities(
+        &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        caps: u32,
+    ) -> zbus::fdo::Result<()> {
         const IBUS_CAP_SURROUNDING_TEXT: u32 = 1 << 5;
         self.supports_surrounding.store((caps & IBUS_CAP_SURROUNDING_TEXT) != 0, Ordering::Relaxed);
-        let _ = self.send_fire_and_forget(EngineCmd::SetCapabilities { caps });
+        let signals = self.call_signals(EngineCmd::SetCapabilities { caps })?;
+        if !signals.is_empty() {
+            emit_signals(&emitter, signals).await?;
+        }
+        Ok(())
     }
 
     fn set_cursor_location(&self, _x: i32, _y: i32, _w: i32, _h: i32) {}
@@ -336,24 +365,19 @@ impl DbusEngine {
         }
     }
 
+    /// `ContentType` là thuộc tính D-Bus chỉ ghi (`Properties.Set`), không phải phương thức.
+    #[zbus(property)]
     async fn set_content_type(
         &self,
+        content_type: (u32, u32),
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-        purpose: u32,
-        hints: u32,
     ) -> zbus::fdo::Result<()> {
+        let (purpose, hints) = content_type;
         let signals = self.call_signals(EngineCmd::SetContentType { purpose, hints })?;
         if !signals.is_empty() {
             emit_signals(&emitter, signals).await?;
         }
         Ok(())
-    }
-
-    async fn destroy(&self, #[zbus(connection)] conn: &zbus::Connection) {
-        if let Ok(mut guard) = self.actor.lock() {
-            guard.take();
-        }
-        let _ = conn.object_server().remove::<DbusEngine, _>(&self.path).await;
     }
 
     #[zbus(signal)]
@@ -722,13 +746,12 @@ impl DbusFactory {
         let path_str = format!("/org/freedesktop/IBus/Engine/{id}");
         let path = OwnedObjectPath::try_from(path_str.as_str())
             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
-        let engine = DbusEngine {
-            actor: spawn_engine_actor(self.config_path.clone()),
-            path: path.clone(),
-            supports_surrounding: AtomicBool::new(true),
-        };
-        conn.object_server()
-            .at(&path, engine)
+        let actor = spawn_engine_actor(self.config_path.clone());
+        let engine = DbusEngine { actor: actor.clone(), supports_surrounding: AtomicBool::new(true) };
+        let server = conn.object_server();
+        server.at(&path, engine).await.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        server
+            .at(&path, DbusService { actor, path: path.clone() })
             .await
             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
         Ok(path)

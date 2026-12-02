@@ -1,6 +1,6 @@
 //! Cài đặt dịch vụ `org.freedesktop.IBus.Engine` bằng Rust thuần sử dụng [`AdapterController`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
@@ -17,13 +17,19 @@ use crate::keymap::{IBUS_RELEASE_MASK, IBUS_SYSTEM_MODIFIER_MASK, translate_ibus
 #[cfg(all(debug_assertions, not(test)))]
 fn write_debug_log(msg: &str) {
     use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     use std::sync::{Mutex, OnceLock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     static LOG_FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
     let lock = LOG_FILE.get_or_init(|| {
         Mutex::new(
-            std::fs::OpenOptions::new().create(true).append(true).open("/tmp/vntype-ibus-debug.log").ok(),
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open("/tmp/vntype-ibus-debug.log")
+                .ok(),
         )
     });
     if let Ok(mut guard) = lock.lock()
@@ -104,6 +110,10 @@ pub struct IbusEngineService {
     holding_eaten_backspace: bool,
     preedit_visible: bool,
     pending_commit_suffix: Option<String>,
+    /// Từ ngay trước con trỏ theo ảnh chụp surrounding gần nhất.
+    last_surrounding_word: String,
+    /// Các trạng thái cũ của từ đang sửa mà app có thể báo lại trễ.
+    stale_words: VecDeque<String>,
     supports_preedit: bool,
     supports_surrounding: bool,
 }
@@ -139,6 +149,8 @@ impl IbusEngineService {
             holding_eaten_backspace: false,
             preedit_visible: false,
             pending_commit_suffix: None,
+            last_surrounding_word: String::new(),
+            stale_words: VecDeque::new(),
             supports_preedit: true,
             supports_surrounding: true,
         }
@@ -175,7 +187,13 @@ impl IbusEngineService {
         if keyval == 0xff08 {
             self.pending_commit_suffix = None;
         }
+        let word_before = if self.controller.has_display_text() {
+            self.controller.display_text()
+        } else {
+            self.last_surrounding_word.clone()
+        };
         let effects = self.controller.process_key(ev.clone(), keyval);
+        self.track_stale_words(word_before, &effects);
         let handled = self.apply_effects(effects, keyval, keycode, state);
         if keyval == 0xff08 && (state & IBUS_SYSTEM_MODIFIER_MASK) == 0 {
             if handled {
@@ -183,6 +201,9 @@ impl IbusEngineService {
             }
         } else {
             self.holding_eaten_backspace = false;
+        }
+        if self.controller.session().field_kind() == FieldKind::Password {
+            return handled; // không ghi phím mật khẩu vào log debug
         }
         debug_log!(
             "KEY keyval={keyval:#x} keycode={keycode} state={state:#x} ev={ev:?} -> handled={handled} display={:?} adopted={} signals={:?}",
@@ -195,8 +216,29 @@ impl IbusEngineService {
 
     /// Xử lý tín hiệu `SetSurroundingText(text, cursor_chars, anchor_chars)` từ IBus.
     pub fn set_surrounding_text(&mut self, text: &str, cursor_chars: u32, anchor_chars: u32) {
-        if !self.supports_surrounding || self.controller.has_display_text() {
+        if !self.supports_surrounding {
             return;
+        }
+        if self.controller.has_display_text() {
+            // Từ đã nạp lại (adopted) nằm trong app nên con trỏ có thể rời đi; preedit thì không.
+            if !self.controller.session().is_adopted() || self.preedit_visible {
+                return;
+            }
+            if cursor_chars == anchor_chars
+                && let Some((clean, c)) = window_and_strip_surrounding(text, cursor_chars)
+            {
+                let word = trailing_word(&clean, c);
+                if word == self.controller.display_text() {
+                    self.stale_words.clear();
+                } else if self.stale_words.contains(&word) {
+                    debug_log!("SET_SURROUNDING ignored late echo of own edit");
+                    return;
+                } else {
+                    self.drop_adopted_word();
+                }
+            } else {
+                self.drop_adopted_word();
+            }
         }
         if cursor_chars != anchor_chars {
             self.pending_commit_suffix = None;
@@ -234,6 +276,7 @@ impl IbusEngineService {
             self.controller.set_surrounding_utf16(None, 0, 0);
             return;
         };
+        self.last_surrounding_word = trailing_word(&clean, c_chars);
         self.controller.set_surrounding_utf16(Some(&clean), c_u16, c_u16);
     }
 
@@ -312,11 +355,7 @@ impl IbusEngineService {
                 .and_then(|p| p.parent().map(|dir| dir.join("vntype-linux-settings")))
                 .filter(|p| p.is_file())
                 .unwrap_or_else(|| PathBuf::from("vntype-linux-settings"));
-            let _ = std::process::Command::new(exe)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            spawn_detached(&mut std::process::Command::new(exe));
             return;
         }
 
@@ -326,16 +365,15 @@ impl IbusEngineService {
                 return;
             }
             self.macros_mtime = std::fs::metadata(&self.macros_path).and_then(|m| m.modified()).ok();
-            let _ = std::process::Command::new("xdg-open")
-                .arg(&self.macros_path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            spawn_detached(std::process::Command::new("xdg-open").arg(&self.macros_path));
             return;
         }
 
-        let mut cfg = self.base_config.clone();
+        // Nạp bản mới nhất để không ghi đè thay đổi từ ứng dụng cài đặt hoặc engine khác.
+        let disk_mtime = std::fs::metadata(&self.config_path).and_then(|m| m.modified()).ok();
+        let disk_changed = disk_mtime.is_some() && disk_mtime != self.config_mtime;
+        let mut cfg =
+            if disk_changed { load_config_or_default(&self.config_path) } else { self.base_config.clone() };
         let checked = state != 0;
         let mut changed = true;
 
@@ -395,12 +433,17 @@ impl IbusEngineService {
             return;
         }
 
-        let _ = save_config_atomic(&self.config_path, &cfg);
+        if let Err(err) = save_config_atomic(&self.config_path, &cfg) {
+            eprintln!("vntype-ibus: không lưu được cấu hình: {err}");
+        }
         self.base_config = cfg;
         let merged = merge_config_macros(&self.base_config, &self.file_macros);
         let effects = self.controller.apply_config(merged.clone());
         self.apply_effects(effects, 0, 0, 0);
         self.config_mtime = std::fs::metadata(&self.config_path).and_then(|m| m.modified()).ok();
+        if disk_changed {
+            self.emit_register_menu();
+        }
         self.signals
             .push(IbusSignal::UpdateMenu { changed_key: name.to_string(), config: Box::new(merged) });
     }
@@ -413,6 +456,7 @@ impl IbusEngineService {
         self.reload_config_if_needed(false);
         let effects = self.controller.focus_changed(app_id);
         self.apply_effects(effects, 0, 0, 0);
+        self.forget_surrounding();
     }
 
     /// Xử lý sự kiện mất tiêu điểm `FocusOut()`.
@@ -454,6 +498,37 @@ impl IbusEngineService {
         if self.preedit_visible {
             self.preedit_visible = false;
             self.signals.push(IbusSignal::HidePreeditText);
+        }
+    }
+
+    /// Quên văn bản của ô nhập cũ để không sửa/xoá nhầm chữ ở ô mới.
+    fn forget_surrounding(&mut self) {
+        self.stale_words.clear();
+        self.last_surrounding_word.clear();
+        self.controller.set_surrounding_utf16(None, 0, 0);
+    }
+
+    fn drop_adopted_word(&mut self) {
+        self.controller.reset();
+        self.forget_surrounding();
+    }
+
+    fn track_stale_words(&mut self, word_before: String, effects: &[Effect]) {
+        const MAX_STALE_WORDS: usize = 16;
+        if !self.controller.session().is_adopted() {
+            self.stale_words.clear();
+            return;
+        }
+        for eff in effects {
+            if let Effect::ReplaceText { delete_chars, .. } = eff {
+                // Trạng thái giữa DeleteSurroundingText và CommitText
+                let keep = word_before.chars().count().saturating_sub(*delete_chars as usize);
+                self.stale_words.push_back(word_before.chars().take(keep).collect());
+            }
+        }
+        self.stale_words.push_back(word_before);
+        while self.stale_words.len() > MAX_STALE_WORDS {
+            self.stale_words.pop_front();
         }
     }
 
@@ -563,6 +638,26 @@ impl IbusEngineService {
             }
         }
     }
+}
+
+/// Chạy chương trình con và thu dọn khi nó kết thúc để không để lại tiến trình zombie.
+fn spawn_detached(cmd: &mut std::process::Command) {
+    match cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(err) => eprintln!("vntype-ibus: không chạy được chương trình: {err}"),
+    }
+}
+
+/// Từ (chữ cái và dấu kết hợp) nằm ngay trước con trỏ.
+fn trailing_word(text: &str, cursor_chars: u32) -> String {
+    let before: Vec<char> = text.chars().take(cursor_chars as usize).collect();
+    let is_word = |c: &char| c.is_alphabetic() || ('\u{300}'..='\u{36f}').contains(c);
+    let len = before.iter().rev().take_while(|c| is_word(c)).count();
+    before[before.len() - len..].iter().collect()
 }
 
 const MAX_SURROUNDING_BEFORE_CHARS: usize = 128;
@@ -900,5 +995,80 @@ mod tests {
         assert!(!svc.controller.session().is_adopted());
         assert!(!sigs2.iter().any(|s| matches!(s, IbusSignal::DeleteSurroundingText { .. })));
         assert!(sigs2.iter().any(|s| matches!(s, IbusSignal::CommitText { text } if text == "sao ")));
+    }
+
+    fn new_svc() -> IbusEngineService {
+        IbusEngineService::new(PathBuf::from("/nonexistent/config.json"))
+    }
+
+    fn has_delete(sigs: &[IbusSignal]) -> bool {
+        sigs.iter().any(|s| matches!(s, IbusSignal::DeleteSurroundingText { .. }))
+    }
+
+    #[test]
+    fn moving_cursor_away_from_adopted_word_does_not_delete_other_text() {
+        let mut svc = new_svc();
+        svc.set_surrounding_text("xin tiêng", 9, 9);
+        assert!(svc.process_key_event(b's' as u32, 31, 0));
+        svc.set_surrounding_text("xin tiếng", 9, 9);
+        let _ = svc.drain_signals();
+        // Người dùng bấm chuột về đầu ô: "|xin tiếng"
+        svc.reset();
+        svc.set_surrounding_text("xin tiếng", 0, 0);
+        let _ = svc.process_key_event(b'f' as u32, 33, 0);
+        assert!(!has_delete(&svc.drain_signals()));
+    }
+
+    #[test]
+    fn late_echo_of_own_edit_keeps_adopted_word() {
+        let mut svc = new_svc();
+        svc.set_surrounding_text("tiêng", 5, 5);
+        let _ = svc.process_key_event(0xffe1, 42, 0); // Shift không được làm mất từ đang theo dõi
+        assert!(svc.process_key_event(b's' as u32, 31, 0));
+        let _ = svc.drain_signals();
+        // Ảnh chụp trễ: trước khi sửa, và giữa Delete/Commit
+        svc.set_surrounding_text("tiêng", 5, 5);
+        svc.set_surrounding_text("ti", 2, 2);
+        assert!(svc.process_key_event(b'f' as u32, 33, 0));
+        assert!(svc.drain_signals().contains(&IbusSignal::CommitText { text: "ềng".into() }));
+    }
+
+    #[test]
+    fn focus_change_discards_surrounding_of_previous_field() {
+        let mut svc = new_svc();
+        svc.focus_in(None);
+        svc.set_surrounding_text("tiêng", 5, 5);
+        svc.focus_out();
+        svc.focus_in(None);
+        let _ = svc.drain_signals();
+        let _ = svc.process_key_event(b's' as u32, 31, 0);
+        assert!(!has_delete(&svc.drain_signals()));
+    }
+
+    #[test]
+    fn menu_change_keeps_external_config_edits() {
+        let dir = std::env::temp_dir().join(format!("vntype_ibus_lost_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut svc = IbusEngineService::new(path.clone());
+        svc.reload_config_if_needed(true);
+        let ext = Config { input_method: "vni".into(), ..Config::default() };
+        save_config_atomic(&path, &ext).unwrap();
+        svc.property_activate("vntype.opt.w_as_u", 1);
+        assert_eq!(load_config_or_default(&path).input_method, "vni");
+        assert_eq!(svc.input_method(), "vni");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn function_key_commits_open_preedit() {
+        for keyval in [0xffbe, 0xfe20, 0x01b1] {
+            let mut svc = new_svc();
+            assert!(svc.process_key_event(b'a' as u32, 30, 0));
+            let _ = svc.drain_signals();
+            let _ = svc.process_key_event(keyval, 67, 0);
+            let sigs = svc.drain_signals();
+            assert_eq!(sigs.first(), Some(&IbusSignal::CommitText { text: "a".into() }), "{keyval:#x}");
+        }
     }
 }

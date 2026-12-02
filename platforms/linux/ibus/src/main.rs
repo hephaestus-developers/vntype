@@ -46,6 +46,7 @@ fn main() {
             "{}",
             include_str!("../data/vntype.xml.in")
                 .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+                .replace("@LIBEXECDIR@", "/usr/libexec")
                 .replace("@BINDIR@", "/usr/bin")
         );
         return;

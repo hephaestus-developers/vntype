@@ -48,7 +48,7 @@ pub fn translate_ibus_key(keyval: u32, state: u32) -> Option<KeyEvent> {
     let key = match keyval {
         0xff08 => Key::Backspace,
         0xff0d | 0xff8d => Key::Enter,
-        0xff09 | 0xff89 => Key::Tab,
+        0xff09 | 0xff89 | 0xfe20 => Key::Tab,
         0xff1b => Key::Escape,
         0xff51 | 0xff96 => Key::Left,
         0xff52 | 0xff97 => Key::Up,
@@ -60,6 +60,7 @@ pub fn translate_ibus_key(keyval: u32, state: u32) -> Option<KeyEvent> {
         0xff55 | 0xff9a => Key::PageUp,
         0xff56 | 0xff9b => Key::PageDown,
         0xff80 => Key::Char(' '),
+        0xffbd => Key::Char('='),
         0xffaa => Key::Char('*'),
         0xffab => Key::Char('+'),
         0xffac => Key::Char(','),
@@ -67,7 +68,8 @@ pub fn translate_ibus_key(keyval: u32, state: u32) -> Option<KeyEvent> {
         0xffae => Key::Char('.'),
         0xffaf => Key::Char('/'),
         0xffb0..=0xffb9 => Key::Char(char::from_u32(b'0' as u32 + (keyval - 0xffb0))?),
-        0xffe1..=0xffee => Key::Modifier,
+        // Modifier, Num/Scroll Lock, Mode_switch và nhóm ISO (AltGr, chuyển layout)
+        0xffe1..=0xffee | 0xff7e | 0xff7f | 0xff14 | 0xfe01..=0xfe13 => Key::Modifier,
         0x0020..=0x007e => Key::Char(char::from_u32(keyval)?),
         0x0100_0000..=0x0110_ffff => {
             let ch = char::from_u32(keyval & 0x00ff_ffff)?;
@@ -76,14 +78,15 @@ pub fn translate_ibus_key(keyval: u32, state: u32) -> Option<KeyEvent> {
             }
             Key::Char(ch)
         }
-        _ => {
-            let ch = char::from_u32(keyval)?;
-            if !ch.is_control() && keyval < 0xf000 {
-                Key::Char(ch)
-            } else {
-                return None;
-            }
-        }
+        // Latin-1 và EuroSign là các keysym cũ duy nhất có mã trùng Unicode được hỗ trợ
+        0x00a0..=0x00ff | 0x20ac => Key::Char(char::from_u32(keyval)?),
+        // Keysym cũ khác (vd: 0x01b1 = aogonek, không phải U+01B1): chốt từ rồi để app tự chèn
+        0x0100..=0xefff => Key::Other,
+        // Phím soạn thảo/IM (Multi_key, Kanji...) không được chuyển tiếp giả lập
+        0xff20..=0xff3f => return None,
+        // Phím chức năng (F1..F35, Insert, Menu, Print...) là ranh giới từ
+        0xff00..=0xffff => Key::Other,
+        _ => return None,
     };
 
     Some(KeyEvent { key, ctrl, alt, meta })

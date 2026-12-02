@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tập lệnh biên dịch và cài đặt trình nền IBus (vntype-ibus) trên Linux.
 # Cách dùng:
-#   ./platforms/linux-ibus/install.sh             # Cài đặt vào /usr (cần sudo)
-#   ./platforms/linux-ibus/install.sh --uninstall # Gỡ cài đặt
+#   ./platforms/linux/ibus/install.sh             # Cài đặt vào /usr (cần sudo)
+#   ./platforms/linux/ibus/install.sh --uninstall # Gỡ cài đặt
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
