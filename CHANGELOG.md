@@ -12,6 +12,7 @@ Tất cả thay đổi đáng chú ý của **VNType** được ghi lại tại 
 - **`vntype-engine`, `vntype-adapter`**: Trong terminal, `Escape` giữ chữ có dấu và tới được chương trình (Vim); không nạp lại từ cũ, bỏ qua surrounding không đáng tin, không tự viết hoa lệnh.
 - **`vntype-engine`**: Giữ trạng thái escaped/literal qua `restore_after_space` và `Backspace`, để `exit` (gõ `exxit`) không bị ghép lại thành `ẽ`.
 - **`vntype-engine`, `vntype-adapter`, `vntype-ibus`**: Không khôi phục hoặc thay thế từ đã chốt khi ứng dụng không cung cấp surrounding text (ví dụ terminal).
+- **`vntype-core`**: Ghi nhận cờ `undo_repeat` khi hoàn tác dấu bằng phím lặp liền kề (`ww`, `aaa`, ...) để không khôi phục ngược lại chuỗi phím thô khi gõ tiếp (ví dụ `dowwn` → `down`).
 
 ## [2026.12.1] - 2026-12-02
 

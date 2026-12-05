@@ -107,6 +107,8 @@ pub struct WordState {
     pub keep_pos: usize,
     /// Phím thô ngay trước đó để phát hiện gõ lặp liền kề.
     pub last_key: Option<char>,
+    /// Cờ ghi nhận lần hoàn tác gần nhất do gõ lặp liền kề cùng một phím (`ww`, `aaa`, ...).
+    pub undo_repeat: bool,
 }
 
 /// Kết quả trả về sau khi biến đổi một chuỗi phím thô.
@@ -290,6 +292,7 @@ fn step(st: &mut WordState, k: char, im: &InputMethodSpec, opt: &TransformOption
                 st.tone = 0;
                 st.undone = true;
                 st.undo_key = Some(lk);
+                st.undo_repeat = true;
                 st.latched = true;
                 let _ = st.letters.try_push(Letter::literal(k));
             }
@@ -375,6 +378,7 @@ fn step(st: &mut WordState, k: char, im: &InputMethodSpec, opt: &TransformOption
                 }
                 st.undone = true;
                 st.undo_key = Some(lk);
+                st.undo_repeat = prev == Some(lk);
                 if !st.locked.contains(&lk) {
                     st.locked.push(lk);
                 }
@@ -443,12 +447,13 @@ fn result(st: &WordState, raw: &[char], opt: &TransformOptions, is_final: bool) 
         let raw_s: String = raw.iter().collect();
         let low = raw_s.to_lowercase();
         let deliberate_undo = st.undone
-            && st.undo_key.is_some_and(|k| {
-                let key: String = k.to_lowercase().collect();
-                let double = format!("{key}{key}");
-                let triple = format!("{key}{key}{key}");
-                low.ends_with(&double) || low.contains(&triple)
-            });
+            && (st.undo_repeat
+                || st.undo_key.is_some_and(|k| {
+                    let key: String = k.to_lowercase().collect();
+                    let double = format!("{key}{key}");
+                    let triple = format!("{key}{key}{key}");
+                    low.ends_with(&double) || low.contains(&triple)
+                }));
         let toneless = toneless_lower(&st.letters);
         let open_uo = start > 0 && (toneless.ends_with("ươ") || toneless.ends_with("uơ"));
         let bad_partial = is_final && stt == Status::Partial && end > start && start > 0 && !open_uo;
@@ -653,6 +658,12 @@ mod tests {
         assert_eq!(transform_str("aaa", &TELEX, &opt, false).text, "aa");
         assert_eq!(transform_str("w", &TELEX, &opt, false).text, "ư");
         assert_eq!(transform_str("ww", &TELEX, &opt, false).text, "w");
+
+        // Hoàn tác bằng phím lặp liền kề rồi gõ tiếp: giữ kết quả đã hoàn tác, không khôi phục phím thô.
+        for (raw, expected) in [("dowwn", "down"), ("Dowwn", "Down"), ("uwwn", "uwn")] {
+            assert_eq!(transform_str(raw, &TELEX, &opt, false).text, expected, "raw={raw}");
+            assert_eq!(transform_str(raw, &TELEX, &opt, true).text, expected, "raw={raw} final");
+        }
     }
 
     #[test]
