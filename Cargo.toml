@@ -9,14 +9,13 @@ members = [
 ]
 
 [workspace.package]
-version = "2026.12.1"
+version = "2026.12.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 authors = ["Hephaestus Developers <haiphamngoc.tech@gmail.com>"]
 keywords = ["vietnamese", "typing", "input-method", "keyboard"]
 categories = ["text-processing", "development-tools::cli"]
-description = "Bộ gõ tiếng Việt"
 repository = "https://github.com/hephaestus-developers/vntype"
 
 [workspace.dependencies]
@@ -26,7 +25,6 @@ vntype-config = { path = "crates/vntype-config" }
 vntype-settings-core = { path = "crates/vntype-settings-core" }
 vntype-engine = { path = "crates/vntype-engine" }
 vntype-adapter = { path = "crates/vntype-adapter" }
-vntype-ffi = { path = "crates/vntype-ffi" }
 vntype-win-ipc = { path = "platforms/windows/ipc" }
 arrayvec = { version = "0.7.8", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }

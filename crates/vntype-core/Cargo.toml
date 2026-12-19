@@ -3,6 +3,7 @@ name = "vntype-core"
 description = "Máy biến đổi chuỗi phím tiếng Việt, khôi phục phím thô, tính hiệu chuỗi và chuyển bảng mã."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true

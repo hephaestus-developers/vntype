@@ -127,8 +127,8 @@ VntEffectList vnt_controller_process_char(VntController *c, uint32_t codepoint, 
  */
 VntEffectList vnt_controller_on_timer_tick(VntController *c);
 
-/** Thông báo ứng dụng nhận tiêu điểm đã thay đổi (`app_id` có thể NULL). */
-VntEffectList vnt_controller_focus_changed(VntController *c, const char *app_id);
+/** Thông báo ô nhập hoặc ứng dụng nhận tiêu điểm đã thay đổi. */
+VntEffectList vnt_controller_focus_changed(VntController *c);
 
 /** Cập nhật ảnh chụp nhanh văn bản xung quanh con trỏ với toạ độ theo đơn vị mã UTF-16. */
 void vnt_controller_set_surrounding_utf16(VntController *c, const char *text, uint32_t cursor_utf16,
@@ -173,14 +173,8 @@ bool vnt_controller_apply_config_json(VntController *c, const char *json, VntEff
 /** Trả về chuỗi JSON cấu hình hiện hành của phiên. */
 const char *vnt_controller_config_json(VntController *c);
 
-/** Trả về số thứ tự phiên bản cấu hình nội bộ (tăng mỗi khi engine tự lưu `app_modes`). */
+/** Trả về số thứ tự phiên bản cấu hình nội bộ (tăng mỗi khi bật/tắt tiếng Việt). */
 uint64_t vnt_controller_config_version(VntController *c);
-
-/** Trả về chuỗi JSON của `AppProfile` đang áp dụng cho ứng dụng hiện hành. */
-const char *vnt_controller_app_profile_json(VntController *c);
-
-/** Trả về chế độ xuất chữ gợi ý của `AppProfile` hiện hành: 0 = không đặt, 1 = PREEDIT, 2 = REPLACE. */
-uint32_t vnt_controller_profile_output_mode(VntController *c);
 
 /** Thêm danh sách từ (phân cách bằng khoảng trắng) vào từ điển của phiên hiện tại. */
 void vnt_controller_add_dictionary_words(VntController *c, const char *words, bool vietnamese);
@@ -217,7 +211,7 @@ const uint8_t *vnt_charset_encode_bytes(VntController *c, const char *charset, c
 const char *vnt_charset_decode_bytes(VntController *c, const char *charset, const uint8_t *data,
                                      size_t len);
 
-/** Giải phóng chuỗi C do `vnt_settings_load_json` cấp phát. */
+/** Giải phóng chuỗi C do `vnt_settings_load_json` hoặc `vnt_config_load_with_macros_json` cấp phát. */
 void vnt_free_string(char *s);
 
 /** Trả về chuỗi JSON mô tả các khả năng giao diện của hệ điều hành hiện tại (`PlatformCapabilities`). */
@@ -225,6 +219,12 @@ const char *vnt_settings_capabilities_json(void);
 
 /** Đọc cấu hình từ `config_path` (hoặc đường dẫn mặc định nếu NULL) dưới dạng JSON; caller tự giải phóng bằng `vnt_free_string`. */
 char *vnt_settings_load_json(const char *config_path);
+
+/**
+ * Đọc cấu hình kèm quy tắc gõ tắt trong `macros.txt` để nạp cho `VntController`; caller tự giải phóng bằng
+ * `vnt_free_string`. Không lưu kết quả này ngược xuống `config.json`.
+ */
+char *vnt_config_load_with_macros_json(const char *config_path);
 
 /** Kiểm tra hợp lệ bản vá JSON và lưu nguyên tử xuống `config_path` (hoặc đường dẫn mặc định nếu NULL). */
 bool vnt_settings_validate_and_save_json(const char *config_path, const char *json);

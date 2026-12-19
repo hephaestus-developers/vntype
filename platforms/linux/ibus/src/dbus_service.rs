@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use vntype_adapter::{AdapterController, Effect, char_to_utf16_offset};
 use vntype_config::{
     Config, ToneStyle, UnicodeForm, ensure_macros_file, load_config_or_default, load_macros_file,
-    save_config_atomic,
+    macros_path_for_config, save_config_atomic,
 };
 use vntype_engine::{FieldKind, Key, OutputMode};
 
@@ -121,10 +121,12 @@ pub struct IbusEngineService {
     client_preedit: bool,
 }
 
-fn merge_config_macros(base: &Config, file_macros: &HashMap<String, String>) -> Config {
-    let mut merged = base.clone();
-    merged.macros.extend(file_macros.iter().map(|(k, v)| (k.clone(), v.clone())));
-    merged
+/// Cấu hình để gõ: thêm `macros.txt` và luôn bật tiếng Việt.
+///
+/// IBus lo việc chuyển bộ gõ, nên đã chọn VNType nghĩa là muốn gõ tiếng Việt; `default_vietnamese`
+/// chỉ dành cho nền tảng tự chuyển Việt/Anh và vẫn được giữ nguyên khi lưu `base_config`.
+fn typing_config(base: &Config, file_macros: &HashMap<String, String>) -> Config {
+    Config { default_vietnamese: true, ..base.with_file_macros(file_macros) }
 }
 
 impl IbusEngineService {
@@ -132,13 +134,10 @@ impl IbusEngineService {
     pub fn new(config_path: PathBuf) -> Self {
         let base_config = load_config_or_default(&config_path);
         let config_mtime = std::fs::metadata(&config_path).and_then(|m| m.modified()).ok();
-        let macros_path = std::env::var_os("VNTYPE_MACROS")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| config_path.with_file_name("macros.txt"));
+        let macros_path = macros_path_for_config(&config_path);
         let macros_mtime = std::fs::metadata(&macros_path).and_then(|m| m.modified()).ok();
         let file_macros = load_macros_file(&macros_path);
-        let merged = merge_config_macros(&base_config, &file_macros);
+        let merged = typing_config(&base_config, &file_macros);
         IbusEngineService {
             controller: AdapterController::new(merged, OutputMode::Preedit),
             base_config,
@@ -230,7 +229,7 @@ impl IbusEngineService {
                 return;
             }
             if cursor_chars == anchor_chars
-                && let Some((clean, c)) = window_and_strip_surrounding(text, cursor_chars)
+                && let Some((clean, c)) = window_surrounding(text, cursor_chars)
             {
                 let word = trailing_word(&clean, c);
                 if word == self.controller.display_text() {
@@ -251,7 +250,7 @@ impl IbusEngineService {
             self.controller.set_surrounding_utf16(Some(""), 0, 1);
             return;
         }
-        let Some((clean, c_chars)) = window_and_strip_surrounding(text, cursor_chars) else {
+        let Some((clean, c_chars)) = window_surrounding(text, cursor_chars) else {
             self.pending_commit_suffix = None;
             self.controller.set_surrounding_utf16(None, 0, 0);
             return;
@@ -259,7 +258,8 @@ impl IbusEngineService {
         if let Some(suffix) = self.pending_commit_suffix.take() {
             let before_end =
                 clean.char_indices().nth(c_chars as usize).map(|(i, _)| i).unwrap_or(clean.len());
-            let before = &clean[..before_end];
+            // Một số trình soạn thảo chèn U+200B ngay sau chữ vừa chốt
+            let before = clean[..before_end].trim_end_matches('\u{200b}');
             if !before.ends_with(&suffix) {
                 let mut chars = suffix.chars();
                 let last = chars.next_back();
@@ -445,13 +445,10 @@ impl IbusEngineService {
             "vntype.opt.quick_telex" => cfg.quick_telex = checked,
             "vntype.opt.allow_coda_k" => cfg.allow_coda_k = checked,
             "vntype.opt.edit_previous_word" => cfg.edit_previous_word = checked,
-            "vntype.opt.restore_after_space" => cfg.restore_after_space = checked,
             "vntype.opt.auto_capitalize" => cfg.auto_capitalize = checked,
             "vntype.opt.smart_caps" => cfg.smart_caps = checked,
             "vntype.macro.enabled" => cfg.macro_enabled = checked,
-            "vntype.macro.undo" => cfg.macro_undo = checked,
             "vntype.macro.digits" => cfg.macro_digits = checked,
-            "vntype.macro.in_off_mode" => cfg.macro_in_off_mode = checked,
             _ => changed = false,
         }
 
@@ -463,7 +460,7 @@ impl IbusEngineService {
             eprintln!("vntype-ibus: không lưu được cấu hình: {err}");
         }
         self.base_config = cfg;
-        let merged = merge_config_macros(&self.base_config, &self.file_macros);
+        let merged = typing_config(&self.base_config, &self.file_macros);
         let effects = self.controller.apply_config(merged.clone());
         self.apply_effects(effects, 0, 0, 0);
         self.config_mtime = std::fs::metadata(&self.config_path).and_then(|m| m.modified()).ok();
@@ -474,13 +471,13 @@ impl IbusEngineService {
             .push(IbusSignal::UpdateMenu { changed_key: name.to_string(), config: Box::new(merged) });
     }
 
-    /// Xử lý sự kiện nhận tiêu điểm `FocusIn(app_id)`.
-    pub fn focus_in(&mut self, app_id: Option<&str>) {
-        debug_log!("FOCUS_IN app_id={app_id:?}");
+    /// Xử lý sự kiện nhận tiêu điểm `FocusIn()`.
+    pub fn focus_in(&mut self) {
+        debug_log!("FOCUS_IN");
         self.holding_eaten_backspace = false;
         self.pending_commit_suffix = None;
         self.reload_config_if_needed(false);
-        let effects = self.controller.focus_changed(app_id);
+        let effects = self.controller.focus_changed();
         self.apply_effects(effects, 0, 0, 0);
         let effects = self.controller.set_field_kind(self.content_kind);
         self.apply_effects(effects, 0, 0, 0);
@@ -515,8 +512,8 @@ impl IbusEngineService {
 
     /// Xử lý sự kiện `Reset()` từ IBus.
     ///
-    /// Lưu ý: IBus gửi `Reset` ngay sau khi phím Backspace xoá dấu cách. Nếu phiên vừa khôi phục
-    /// từ đã chốt (`is_adopted()`), ta chỉ ẩn vùng gạch chân mà không xoá trạng thái từ đó.
+    /// Lưu ý: một số client gửi `Reset` ngay sau khi sửa chữ. Nếu phiên đang sửa từ đã chốt
+    /// (`is_adopted()`), ta chỉ ẩn vùng gạch chân mà không xoá trạng thái từ đó.
     pub fn reset(&mut self) {
         debug_log!("RESET adopted={}", self.controller.session().is_adopted());
         self.pending_commit_suffix = None;
@@ -658,7 +655,7 @@ impl IbusEngineService {
         }
 
         if dirty {
-            let merged = merge_config_macros(&self.base_config, &self.file_macros);
+            let merged = typing_config(&self.base_config, &self.file_macros);
             let effects = self.controller.apply_config(merged);
             self.apply_effects(effects, 0, 0, 0);
             if cfg_changed {
@@ -690,33 +687,20 @@ fn trailing_word(text: &str, cursor_chars: u32) -> String {
 
 const MAX_SURROUNDING_BEFORE_CHARS: usize = 128;
 
-fn window_and_strip_surrounding(text: &str, cursor_chars: u32) -> Option<(String, u32)> {
+/// Cắt cửa sổ quanh con trỏ: tối đa [`MAX_SURROUNDING_BEFORE_CHARS`] ký tự trước và một ký tự sau.
+///
+/// Giữ nguyên `U+200B`: `DeleteSurroundingText` đếm theo văn bản thật của ứng dụng, nên bỏ ký tự này
+/// sẽ làm xoá lệch. Nó không phải chữ cái nên đóng vai trò ranh giới từ.
+fn window_surrounding(text: &str, cursor_chars: u32) -> Option<(String, u32)> {
     let cursor = cursor_chars as usize;
     let start = cursor.saturating_sub(MAX_SURROUNDING_BEFORE_CHARS);
-    let mut clean = String::with_capacity((cursor - start + 1).min(MAX_SURROUNDING_BEFORE_CHARS + 1) * 2);
-    let mut clean_cursor = 0u32;
-    let mut seen = 0usize;
-
-    for (idx, ch) in text.chars().enumerate() {
-        seen = idx + 1;
-        if idx < start {
-            continue;
-        }
-        if idx < cursor {
-            if ch != '\u{200b}' {
-                clean.push(ch);
-                clean_cursor += 1;
-            }
-        } else if ch != '\u{200b}' {
-            clean.push(ch);
-            break;
-        }
-    }
-
-    if seen < cursor {
+    let start_byte = text.char_indices().map(|(i, _)| i).chain([text.len()]).nth(start)?;
+    let tail = &text[start_byte..];
+    let before = cursor - start;
+    if tail.chars().take(before).count() < before {
         return None;
     }
-    Some((clean, clean_cursor))
+    Some((tail.chars().take(before + 1).collect(), before as u32))
 }
 
 #[cfg(test)]
@@ -746,7 +730,7 @@ mod tests {
     #[test]
     fn ibus_surrounding_password_and_focus() {
         let mut svc = IbusEngineService::new(PathBuf::from("/nonexistent/config.json"));
-        svc.focus_in(Some("chrome"));
+        svc.focus_in();
         svc.set_surrounding_text("tiêng", 5, 5);
         assert!(svc.process_key_event(b's' as u32, 0, 0));
         let sigs = svc.drain_signals();
@@ -934,6 +918,23 @@ mod tests {
     }
 
     #[test]
+    fn selecting_engine_always_types_vietnamese() {
+        let dir = std::env::temp_dir().join(format!("vntype_ibus_always_vi_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"default_vietnamese":false}"#).unwrap();
+        let mut svc = IbusEngineService::new(path.clone());
+        svc.focus_in();
+        assert!(svc.process_key_event(u32::from(b'a'), 38, 0));
+        // Lưu từ menu không đổi lựa chọn của nền tảng khác
+        svc.property_activate("vntype.opt.smart_caps", 1);
+        assert!(svc.process_key_event(u32::from(b'a'), 38, 0));
+        let saved = load_config_or_default(&path);
+        assert!(saved.smart_caps && !saved.default_vietnamese);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn macros_txt_loads_reloads_and_does_not_pollute_config_json() {
         let dir = std::env::temp_dir().join(format!("vntype_ibus_macros_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -973,11 +974,10 @@ mod tests {
     }
 
     #[test]
-    fn set_surrounding_ignores_zwsp_and_active_preedit_echo() {
+    fn set_surrounding_ignores_active_preedit_echo() {
         let mut svc = IbusEngineService::new(PathBuf::from("/nonexistent/config.json"));
         svc.set_surrounding_text("gõ \u{200b}\n", 4, 4);
-        // Không bị lỗi offset khi loại bỏ '\u{200b}'
-        svc.set_surrounding_text("tiêng\u{200b}", 6, 6);
+        svc.set_surrounding_text("\u{200b}tiêng", 6, 6);
         assert!(svc.process_key_event(b's' as u32, 0, 0));
         let sigs = svc.drain_signals();
         assert!(sigs.iter().any(|s| matches!(s, IbusSignal::CommitText { text } if text == "ếng")));
@@ -1025,6 +1025,37 @@ mod tests {
         assert!(sigs2.iter().any(|s| matches!(s, IbusSignal::CommitText { text } if text == "sao ")));
     }
 
+    /// Gõ `s` sau `before` (con trỏ ở cuối) và trả về văn bản còn lại trong ứng dụng.
+    fn type_s_after(before: &str) -> String {
+        let mut svc = new_svc();
+        let n = before.chars().count() as u32;
+        svc.set_surrounding_text(before, n, n);
+        assert!(svc.process_key_event(b's' as u32, 31, 0));
+        let mut screen = before.to_string();
+        let mut preedit = String::new();
+        for sig in svc.drain_signals() {
+            match sig {
+                IbusSignal::DeleteSurroundingText { nchars, .. } => {
+                    for _ in 0..nchars {
+                        screen.pop();
+                    }
+                }
+                IbusSignal::CommitText { text } => screen.push_str(&text),
+                IbusSignal::UpdatePreeditText { text, .. } => preedit = text,
+                _ => {}
+            }
+        }
+        screen + &preedit
+    }
+
+    #[test]
+    fn zero_width_space_never_corrupts_text() {
+        assert_eq!(type_s_after("tiêng"), "tiếng");
+        assert_eq!(type_s_after("\u{200b}tiêng"), "\u{200b}tiếng");
+        assert_eq!(type_s_after("tiêng\u{200b}"), "tiêng\u{200b}s");
+        assert_eq!(type_s_after("ti\u{200b}êng"), "ti\u{200b}ếng");
+    }
+
     fn new_svc() -> IbusEngineService {
         IbusEngineService::new(PathBuf::from("/nonexistent/config.json"))
     }
@@ -1064,10 +1095,10 @@ mod tests {
     #[test]
     fn focus_change_discards_surrounding_of_previous_field() {
         let mut svc = new_svc();
-        svc.focus_in(None);
+        svc.focus_in();
         svc.set_surrounding_text("tiêng", 5, 5);
         svc.focus_out();
-        svc.focus_in(None);
+        svc.focus_in();
         let _ = svc.drain_signals();
         let _ = svc.process_key_event(b's' as u32, 31, 0);
         assert!(!has_delete(&svc.drain_signals()));
@@ -1147,7 +1178,7 @@ mod tests {
     }
 
     #[test]
-    fn escaped_word_deletes_cleanly_after_restore() {
+    fn escaped_word_deletes_cleanly_after_space() {
         for surrounding in [true, false] {
             let mut svc = new_svc();
             if surrounding {
@@ -1161,7 +1192,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_without_surrounding_never_deletes_or_duplicates() {
+    fn backspace_after_space_never_deletes_or_duplicates() {
         for with_caps in [true, false] {
             // with_caps: client khai báo hỗ trợ nhưng chưa từng gửi SetSurroundingText
             let mut svc = new_svc();
@@ -1193,7 +1224,7 @@ mod tests {
         let mut svc = new_svc();
         svc.set_content_type(10, 0);
         svc.focus_out();
-        svc.focus_in(None);
+        svc.focus_in();
         assert_eq!(svc.controller.session().field_kind(), FieldKind::Terminal);
 
         // Surrounding giả không được gây xoá chữ
@@ -1223,7 +1254,7 @@ mod tests {
         let mut svc = new_svc();
         svc.set_content_type(8, 0);
         svc.focus_out();
-        svc.focus_in(None);
+        svc.focus_in();
         assert!(!svc.process_key_event(b'a' as u32, 30, 0));
     }
 }

@@ -1,6 +1,6 @@
 //! Xác định đường dẫn tệp cấu hình và từ điển cá nhân theo quy chuẩn của từng hệ điều hành.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)
@@ -41,6 +41,11 @@ pub fn default_user_words_path() -> PathBuf {
 /// Trả về đường dẫn tệp bảng gõ tắt `macros.txt` mặc định (có hỗ trợ biến môi trường `VNTYPE_MACROS`).
 pub fn default_macros_path() -> PathBuf {
     env_path("VNTYPE_MACROS").unwrap_or_else(|| default_config_dir().join("macros.txt"))
+}
+
+/// Suy ra đường dẫn `macros.txt` nằm cùng thư mục với `config_path` (hoặc theo `VNTYPE_MACROS`).
+pub fn macros_path_for_config(config_path: &Path) -> PathBuf {
+    env_path("VNTYPE_MACROS").unwrap_or_else(|| config_path.with_file_name("macros.txt"))
 }
 
 #[cfg(test)]

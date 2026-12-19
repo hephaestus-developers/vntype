@@ -65,12 +65,12 @@ Crate nằm tại `crates/vntype-core/src/`:
 Crate nằm tại `crates/vntype-engine/src/`:
 
 - **`session.rs` (`ImeSession`)**:
-  - Quản lý trạng thái gõ của một ô nhập liệu: `display_text()`, `is_adopted()`, `field_kind()`, `profile()`, `cap_next`, `pending_end`.
-  - Xử lý `KeyEvent`: chữ cái, số, dấu cách, dấu câu, `Backspace` (có thể adopt từ trước nếu `edit_previous_word = true`), `Enter`, `Tab`, `Escape` (hoàn tác/hủy preedit), phím điều hướng.
-  - `focus_changed(app_id)`: flush từ đang gõ, đặt lại `field = FieldKind::Text`, nạp `AppProfile` tương ứng với `app_id`.
+  - Quản lý trạng thái gõ của một ô nhập liệu: `display_text()`, `is_adopted()`, `field_kind()`, `cap_next`, `pending_end`.
+  - Xử lý `KeyEvent`: chữ cái, số, dấu cách, dấu câu, `Backspace` (xoá đúng một ký tự đang hiển thị, không khôi phục từ hay gõ tắt), `Enter`, `Tab`, `Escape` (hoàn tác/hủy preedit), phím điều hướng.
+  - `focus_changed()`: flush từ đang gõ, đặt lại `field = FieldKind::Text`, áp dụng trạng thái bật/tắt chung (`default_vietnamese`).
 - **`macro_table.rs`**:
-  - Hỗ trợ cả gõ tắt đơn từ (`expand_single_macro`) và cụm từ (`match_phrase_macro`), giữ quy tắc viết hoa thông minh (`py_isupper`: `ko -> không`, `Ko -> Không`, `KO -> KHÔNG`).
+  - Gõ tắt từng từ (`expand_single_macro`) khi đang bật tiếng Việt, giữ quy tắc viết hoa thông minh (`py_isupper`: `ko -> không`, `Ko -> Không`, `KO -> KHÔNG`).
 - **`dictionary.rs`**:
   - `WordListDictionary` & `shared_dictionary` (Copy-on-Write) phục vụ tra cứu/học từ vựng người dùng.
 - **`ports.rs`**:
-  - Định nghĩa các trait cổng ra theo Hexagonal Architecture: `ConfigStore`, `AppContext`, `SurroundingText`, `Dictionary` cùng bản cài đặt mặc định (`JsonFileConfigStore`, `MemoryConfigStore`, `StaticAppContext`).
+  - Định nghĩa các trait cổng ra theo Hexagonal Architecture: `ConfigStore`, `SurroundingText`, `Dictionary` cùng bản cài đặt mặc định (`JsonFileConfigStore`, `MemoryConfigStore`).

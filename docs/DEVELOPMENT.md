@@ -11,7 +11,7 @@ vntype/
 ├── crates/
 │   ├── vntype-syllable/       # Âm tiết, thanh điệu, kiểm tra chính tả (hỗ trợ no_std)
 │   ├── vntype-core/           # Composer, diff, rebuild, 18 bảng mã (hỗ trợ no_std)
-│   ├── vntype-config/         # Lược đồ Config, AppProfile, lưu nguyên tử
+│   ├── vntype-config/         # Lược đồ Config, lưu nguyên tử
 │   ├── vntype-settings-core/  # SettingsViewModel & PlatformCapabilities dùng chung
 │   ├── vntype-engine/         # ImeSession, macro, dictionary, surrounding port
 │   ├── vntype-adapter/        # AdapterController, lập kế hoạch Effect cho IME

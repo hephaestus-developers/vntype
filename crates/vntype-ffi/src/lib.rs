@@ -45,7 +45,7 @@ pub unsafe extern "C" fn vnt_controller_new(config_json: *const c_char, mode: u3
         let config: Config = match unsafe { opt_cstr(config_json) } {
             None => Config::default(),
             Some(s) if s.trim().is_empty() => Config::default(),
-            Some(s) => match serde_json::from_str(&s) {
+            Some(s) => match Config::from_json_lenient(&s) {
                 Ok(c) => c,
                 Err(_) => return ptr::null_mut(),
             },
@@ -127,16 +127,12 @@ pub unsafe extern "C" fn vnt_controller_on_timer_tick(c: *mut VntController) -> 
     }
 }
 
-/// Thông báo ứng dụng nhận tiêu điểm thay đổi (`app_id` có thể NULL).
+/// Thông báo ô nhập hoặc ứng dụng nhận tiêu điểm thay đổi.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vnt_controller_focus_changed(
-    c: *mut VntController,
-    app_id: *const c_char,
-) -> VntEffectList {
+pub unsafe extern "C" fn vnt_controller_focus_changed(c: *mut VntController) -> VntEffectList {
     unsafe {
         with_controller(c, VntEffectList::EMPTY, |controller| {
-            let app = opt_cstr(app_id);
-            let effects = controller.inner.focus_changed(app.as_deref());
+            let effects = controller.inner.focus_changed();
             controller.pack_effects(effects)
         })
     }
@@ -298,30 +294,6 @@ pub unsafe extern "C" fn vnt_controller_config_json(c: *mut VntController) -> *c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vnt_controller_config_version(c: *mut VntController) -> u64 {
     unsafe { with_controller(c, 0, |controller| controller.inner.config_version()) }
-}
-
-/// Trả về chuỗi JSON của `AppProfile` hiện hành.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vnt_controller_app_profile_json(c: *mut VntController) -> *const c_char {
-    unsafe {
-        with_controller(c, ptr::null(), |controller| {
-            let j = serde_json::to_string(controller.inner.session().profile()).unwrap_or_default();
-            controller.json_buf = CString::new(j).unwrap_or_default();
-            controller.json_buf.as_ptr()
-        })
-    }
-}
-
-/// Trả về chế độ xuất chữ gợi ý từ `AppProfile`: 0 = không đặt, 1 = PREEDIT, 2 = REPLACE.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vnt_controller_profile_output_mode(c: *mut VntController) -> u32 {
-    unsafe {
-        with_controller(c, 0, |controller| match controller.inner.session().profile().output_mode {
-            Some(OutputMode::Preedit) => 1,
-            Some(OutputMode::Replace) => 2,
-            None => 0,
-        })
-    }
 }
 
 /// Thêm danh sách từ vào từ điển của phiên hiện tại.
@@ -540,6 +512,19 @@ pub unsafe extern "C" fn vnt_settings_load_json(config_path: *const c_char) -> *
     })
 }
 
+/// Đọc cấu hình từ `config_path` (hoặc đường dẫn mặc định nếu null) kèm quy tắc trong `macros.txt`.
+///
+/// Dùng để nạp cho `VntController`; không lưu kết quả này ngược xuống `config.json`.
+/// Caller phải gọi [`vnt_free_string`] để giải phóng chuỗi trả về.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vnt_config_load_with_macros_json(config_path: *const c_char) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        let cfg = vntype_config::load_config_with_macros(resolve_ffi_config_path(config_path));
+        let json = serde_json::to_string(&cfg).unwrap_or_default();
+        CString::new(json).map(CString::into_raw).unwrap_or(ptr::null_mut())
+    })
+}
+
 /// Kiểm tra tính hợp lệ của bản vá JSON và lưu nguyên tử xuống `config_path` (hoặc đường dẫn mặc định nếu null).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vnt_settings_validate_and_save_json(
@@ -626,9 +611,6 @@ mod tests {
                 &mut effects
             ));
             assert!(!vnt_controller_apply_config_json(ctrl, c"{bad".as_ptr(), &mut effects));
-
-            vnt_controller_focus_changed(ctrl, c"alacritty".as_ptr());
-            assert_eq!(vnt_controller_profile_output_mode(ctrl), 2); // Replace
 
             assert_eq!(vnt_char_to_utf16_offset(c"😀a".as_ptr(), 1), 2);
             assert_eq!(vnt_char_to_byte_offset(c"😀a".as_ptr(), 1), 4);

@@ -95,28 +95,32 @@ impl WindowsHookProcessor {
         self.controller = controller;
     }
 
-    /// Cập nhật tên ứng dụng đang có tiêu điểm để áp dụng per-app rules.
-    pub fn notify_focus(&mut self, app_name: Option<&str>) {
-        let _ = self.controller.focus_changed(app_name);
+    /// Thông báo tiêu điểm đã chuyển sang ứng dụng khác để kết thúc từ đang gõ.
+    pub fn notify_focus(&mut self) {
+        let _ = self.controller.focus_changed();
+    }
+
+    /// Thông báo con trỏ có thể đã dời chỗ (bấm chuột), để phím kế tiếp không sửa tiếp từ ở chỗ cũ.
+    pub fn notify_caret_moved(&mut self) {
+        let _ = self.controller.cursor_moved();
     }
 }
 
 #[cfg(windows)]
 pub mod win_hook {
     use std::cell::RefCell;
-    use std::path::Path;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::Win32::Foundation::{CloseHandle, HINSTANCE, LPARAM, LRESULT, WPARAM};
+    use std::time::{Duration, Instant, SystemTime};
+    use windows_sys::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
         KEYEVENTF_UNICODE, SendInput, ToUnicode, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_V,
@@ -124,12 +128,13 @@ pub mod win_hook {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
         HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostQuitMessage, SetWindowsHookExW,
-        TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
-        WM_SYSKEYUP,
+        TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
     };
 
     use vntype_config::{
-        SwitchKey, UnicodeForm, default_config_path, load_config_or_default, save_config_atomic,
+        SwitchKey, UnicodeForm, default_config_path, load_config_or_default, load_macros_file,
+        macros_path_for_config, save_config_atomic,
     };
     use vntype_engine::{Config, Key, KeyEvent};
     use vntype_settings::gui::win_gui::HookGuiBridge;
@@ -166,7 +171,37 @@ pub mod win_hook {
         tray: Option<WinTrayIcon>,
         bridge: Arc<HookGuiBridge>,
         last_config_gen: u64,
-        last_app: String,
+        last_window: isize,
+        macros_path: PathBuf,
+        macros_mtime: Option<SystemTime>,
+        file_macros: HashMap<String, String>,
+        last_macros_check: Instant,
+    }
+
+    fn file_mtime(path: &PathBuf) -> Option<SystemTime> {
+        std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    impl HookRuntime {
+        /// Cấu hình để gõ: `config.json` cộng `macros.txt`. `self.config` mới là bản được lưu xuống đĩa.
+        fn typing_config(&self) -> Config {
+            self.config.with_file_macros(&self.file_macros)
+        }
+    }
+
+    fn toggle_vietnamese(rt: &mut HookRuntime) {
+        let next = !rt.processor.is_enabled();
+        rt.processor.set_enabled(next);
+        rt.config.default_vietnamese = next;
+        let _ = save_config_atomic(default_config_path(), &rt.config);
+        // Ứng dụng dùng TSF nằm ở tiến trình khác, chỉ biết trạng thái mới qua số thế hệ này
+        rt.last_config_gen = rt.routing.notify_config_reloaded();
+        rt.bridge.set_vietnamese_enabled(next);
+        rt.bridge.request_refresh();
+        notify_switch_feedback(rt, next);
+        if let Some(tray) = &rt.tray {
+            tray.update(build_tray_status(&rt.config, next));
+        }
     }
 
     thread_local! {
@@ -361,32 +396,15 @@ pub mod win_hook {
         flush_inputs(&mut inputs);
     }
 
-    /// Lấy `(pid, exe_stem)` của cửa sổ đang có tiêu điểm.
-    pub fn foreground_process_info() -> (u32, String) {
+    /// Lấy `(pid, hwnd)` của cửa sổ đang có tiêu điểm.
+    pub fn foreground_window() -> (u32, isize) {
         unsafe {
             let hwnd = GetForegroundWindow();
-            if hwnd.is_null() {
-                return (0, String::new());
-            }
             let mut pid: u32 = 0;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid == 0 {
-                return (0, String::new());
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut pid);
             }
-            let proc_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if proc_handle.is_null() {
-                return (pid, String::new());
-            }
-            let mut buf = [0u16; 512];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(proc_handle, 0, buf.as_mut_ptr(), &mut len);
-            CloseHandle(proc_handle);
-            if ok == 0 || len == 0 {
-                return (pid, String::new());
-            }
-            let full = String::from_utf16_lossy(&buf[..len as usize]);
-            let stem = Path::new(&full).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-            (pid, stem)
+            (pid, hwnd as isize)
         }
     }
 
@@ -460,11 +478,25 @@ pub mod win_hook {
         }
     }
 
+    fn reload_macros_if_changed(rt: &mut HookRuntime) {
+        if rt.last_macros_check.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        rt.last_macros_check = Instant::now();
+        let mtime = file_mtime(&rt.macros_path);
+        if mtime != rt.macros_mtime {
+            rt.macros_mtime = mtime;
+            rt.file_macros = load_macros_file(&rt.macros_path);
+            rt.processor.reload_config(rt.typing_config());
+            rt.last_config_gen = rt.routing.notify_config_reloaded();
+        }
+    }
+
     fn sync_ui_and_actions(rt: &mut HookRuntime) {
         let cfg_gen = rt.routing.config_generation.load(Ordering::Acquire);
         if cfg_gen != rt.last_config_gen {
             rt.config = load_config_or_default(default_config_path());
-            rt.processor.reload_config(rt.config.clone());
+            rt.processor.reload_config(rt.typing_config());
             rt.processor.set_enabled(rt.config.default_vietnamese);
             rt.last_config_gen = cfg_gen;
             rt.bridge.set_vietnamese_enabled(rt.processor.is_enabled());
@@ -475,42 +507,38 @@ pub mod win_hook {
             }
         }
 
+        reload_macros_if_changed(rt);
+
         while let Some(act) = rt.tray.as_ref().and_then(|t| t.take_pending_action()) {
             match act {
                 TrayMenuAction::ToggleVietnamese => {
-                    let next = !rt.processor.is_enabled();
-                    rt.processor.set_enabled(next);
-                    rt.config.default_vietnamese = next;
-                    let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.bridge.set_vietnamese_enabled(next);
-                    rt.bridge.request_refresh();
-                    notify_switch_feedback(rt, next);
+                    toggle_vietnamese(rt);
                 }
                 TrayMenuAction::SelectTelex => {
                     rt.config.input_method = "telex".into();
                     let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.processor.reload_config(rt.config.clone());
+                    rt.processor.reload_config(rt.typing_config());
                     rt.last_config_gen = rt.routing.notify_config_reloaded();
                     rt.bridge.request_refresh();
                 }
                 TrayMenuAction::SelectVni => {
                     rt.config.input_method = "vni".into();
                     let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.processor.reload_config(rt.config.clone());
+                    rt.processor.reload_config(rt.typing_config());
                     rt.last_config_gen = rt.routing.notify_config_reloaded();
                     rt.bridge.request_refresh();
                 }
                 TrayMenuAction::SelectSimpleTelex => {
                     rt.config.input_method = "simple_telex".into();
                     let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.processor.reload_config(rt.config.clone());
+                    rt.processor.reload_config(rt.typing_config());
                     rt.last_config_gen = rt.routing.notify_config_reloaded();
                     rt.bridge.request_refresh();
                 }
                 TrayMenuAction::SelectViqr => {
                     rt.config.input_method = "viqr".into();
                     let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.processor.reload_config(rt.config.clone());
+                    rt.processor.reload_config(rt.typing_config());
                     rt.last_config_gen = rt.routing.notify_config_reloaded();
                     rt.bridge.request_refresh();
                 }
@@ -519,7 +547,7 @@ pub mod win_hook {
                     rt.config.unicode_form =
                         if cs == "unicode_nfd" { UnicodeForm::Nfd } else { UnicodeForm::Nfc };
                     let _ = save_config_atomic(default_config_path(), &rt.config);
-                    rt.processor.reload_config(rt.config.clone());
+                    rt.processor.reload_config(rt.typing_config());
                     rt.last_config_gen = rt.routing.notify_config_reloaded();
                     rt.bridge.request_refresh();
                 }
@@ -605,16 +633,7 @@ pub mod win_hook {
                         };
                         sync_ui_and_actions(rt);
                         if rt.config.switch_key == SwitchKey::CtrlShift {
-                            let next = !rt.processor.is_enabled();
-                            rt.processor.set_enabled(next);
-                            rt.config.default_vietnamese = next;
-                            let _ = save_config_atomic(default_config_path(), &rt.config);
-                            rt.bridge.set_vietnamese_enabled(next);
-                            rt.bridge.request_refresh();
-                            notify_switch_feedback(rt, next);
-                            if let Some(tray) = &rt.tray {
-                                tray.update(build_tray_status(&rt.config, next));
-                            }
+                            toggle_vietnamese(rt);
                         }
                     });
                 }
@@ -644,24 +663,14 @@ pub mod win_hook {
                     SwitchKey::AltZ => kb.vkCode == VK_Z && event.alt && !event.ctrl && !event.meta,
                 };
             if is_switch_hotkey {
-                let next = !rt.processor.is_enabled();
-                rt.processor.set_enabled(next);
-                rt.config.default_vietnamese = next;
-                let _ = save_config_atomic(default_config_path(), &rt.config);
-                rt.bridge.set_vietnamese_enabled(next);
-                rt.bridge.request_refresh();
-                notify_switch_feedback(rt, next);
-                if let Some(tray) = &rt.tray {
-                    tray.update(build_tray_status(&rt.config, next));
-                }
+                toggle_vietnamese(rt);
                 return true;
             }
 
-            let (pid, app) = foreground_process_info();
-            if app != rt.last_app {
-                rt.last_app = app.clone();
-                let opt_app = if app.is_empty() { None } else { Some(app.as_str()) };
-                rt.processor.notify_focus(opt_app);
+            let (pid, window) = foreground_window();
+            if window != rt.last_window {
+                rt.last_window = window;
+                rt.processor.notify_focus();
             }
 
             let (consumed, batches) = rt.processor.process_hook_key(&rt.routing, pid, event, kb.vkCode);
@@ -674,6 +683,22 @@ pub mod win_hook {
         if consume { 1 } else { unsafe { CallNextHookEx(next_hook, code, wparam, lparam) } }
     }
 
+    /// Bấm chuột có thể dời con trỏ văn bản; `Replace` không có cách nào khác để biết điều đó.
+    unsafe extern "system" fn ll_mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32
+            && matches!(wparam as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN)
+        {
+            HOOK_RUNTIME.with(|cell| {
+                if let Ok(mut borrow) = cell.try_borrow_mut()
+                    && let Some(rt) = borrow.as_mut()
+                {
+                    rt.processor.notify_caret_moved();
+                }
+            });
+        }
+        unsafe { CallNextHookEx(core::ptr::null_mut(), code, wparam, lparam) }
+    }
+
     /// Khởi chạy vòng lặp thông điệp Win32 cho `WH_KEYBOARD_LL` và Tray.
     pub fn run_hook_event_loop(
         initial_config: Config,
@@ -682,7 +707,10 @@ pub mod win_hook {
     ) -> Result<(), u32> {
         let routing = SharedRoutingMapping::open_or_create()?;
         let last_config_gen = routing.config_generation.load(Ordering::Acquire);
-        let processor = WindowsHookProcessor::new(initial_config.clone());
+        let macros_path = macros_path_for_config(&default_config_path());
+        let macros_mtime = file_mtime(&macros_path);
+        let file_macros = load_macros_file(&macros_path);
+        let processor = WindowsHookProcessor::new(initial_config.with_file_macros(&file_macros));
         let initial_vn = processor.is_enabled();
         let tray = WinTrayIcon::new(build_tray_status(&initial_config, initial_vn));
         if let Some(t) = &tray {
@@ -699,7 +727,11 @@ pub mod win_hook {
                 tray,
                 bridge,
                 last_config_gen,
-                last_app: String::new(),
+                last_window: 0,
+                macros_path,
+                macros_mtime,
+                file_macros,
+                last_macros_check: Instant::now(),
             });
         });
 
@@ -710,6 +742,8 @@ pub mod win_hook {
                 return Err(windows_sys::Win32::Foundation::GetLastError());
             }
             HOOK_HANDLE.with(|h| *h.borrow_mut() = hook);
+            // Không cài được hook chuột thì vẫn gõ được, chỉ mất việc kết thúc từ khi bấm chuột
+            let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse_proc), hmodule, 0);
 
             let mut msg: MSG = core::mem::zeroed();
             while GetMessageW(&mut msg, core::ptr::null_mut(), 0, 0) > 0 {
@@ -723,6 +757,9 @@ pub mod win_hook {
             }
 
             UnhookWindowsHookEx(hook);
+            if !mouse_hook.is_null() {
+                UnhookWindowsHookEx(mouse_hook);
+            }
             HOOK_HANDLE.with(|h| *h.borrow_mut() = core::ptr::null_mut());
             HOOK_RUNTIME.with(|cell| *cell.borrow_mut() = None);
         }
@@ -733,6 +770,16 @@ pub mod win_hook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mouse_click_ends_word_so_next_key_deletes_nothing() {
+        let routing = SharedRoutingBlock::new();
+        let mut hook = WindowsHookProcessor::new(Config::default());
+        hook.process_hook_key(&routing, 1, KeyEvent::ch('a'), 0x41);
+        hook.notify_caret_moved();
+        let (consumed, batches) = hook.process_hook_key(&routing, 1, KeyEvent::ch('s'), 0x53);
+        assert!(!consumed && batches.is_empty());
+    }
 
     #[test]
     fn hook_bypasses_when_tsf_is_active_for_same_pid() {

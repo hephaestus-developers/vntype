@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <fcitx-utils/event.h>
@@ -30,7 +31,7 @@ public:
     VntypeIcState(EventLoop &eventLoop, InputContext *ic, const std::string &initialConfigJson);
     ~VntypeIcState() override;
 
-    void activate(const std::string &program);
+    void activate();
     void deactivate(InputContextEvent &event);
     void reset();
     void keyEvent(KeyEvent &event);
@@ -46,20 +47,21 @@ private:
     static std::string translateKeyName(KeySym sym, KeyStates states);
     void syncSurrounding();
     void syncFieldKind();
-    void syncOutputMode();
     void scheduleTimer(uint32_t waitMs);
     void clearPreedit();
     void maybeReloadConfig();
+    void persistToggle();
+    std::string loadConfigJson() const;
 
     EventLoop &eventLoop_;
     InputContext *ic_ = nullptr;
     VntController *controller_ = nullptr;
     std::unique_ptr<EventSourceTime> timer_;
     std::filesystem::path configPath_;
-    std::filesystem::file_time_type configMtime_{};
-    bool hasConfigMtime_ = false;
-    uint32_t fieldKind_ = VNT_FIELD_TEXT;
-    uint32_t mode_ = VNT_MODE_PREEDIT;
+    std::filesystem::path macrosPath_;
+    std::optional<std::filesystem::file_time_type> configMtime_;
+    std::optional<std::filesystem::file_time_type> macrosMtime_;
+    uint64_t configVersion_ = 0;
     bool usingClientPreedit_ = false;
     bool hasPreedit_ = false;
 };

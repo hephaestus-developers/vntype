@@ -107,12 +107,9 @@ final class VntBridge {
     }
 
     /// Thông báo đổi ứng dụng nhận tiêu điểm.
-    func focusChanged(appID: String?) -> [VntSwiftEffect] {
+    func focusChanged() -> [VntSwiftEffect] {
         guard let h = handle else { return [] }
-        if let appID {
-            return unpack(appID.withCString { vnt_controller_focus_changed(h, $0) })
-        }
-        return unpack(vnt_controller_focus_changed(h, nil))
+        return unpack(vnt_controller_focus_changed(h))
     }
 
     /// Chốt vùng văn bản đang soạn dở.
@@ -141,20 +138,6 @@ final class VntBridge {
         let ok = json.withCString { vnt_controller_apply_config_json(h, $0, &rawList) }
         guard ok else { return nil }
         return unpack(rawList)
-    }
-
-    /// Đồng bộ chế độ xuất chữ (`Preedit` / `Replace`) theo gợi ý từ `AppProfile` hiện tại nếu có.
-    func syncProfileOutputMode() -> [VntSwiftEffect] {
-        guard let h = handle else { return [] }
-        let wanted = vnt_controller_profile_output_mode(h)
-        switch wanted {
-        case 1:
-            return unpack(vnt_controller_set_output_mode(h, 0))
-        case 2:
-            return unpack(vnt_controller_set_output_mode(h, 1))
-        default:
-            return []
-        }
     }
 
     /// Trả về chuỗi hiển thị hiện tại mà engine đang quản lý.
@@ -198,7 +181,6 @@ final class VntBridge {
         let supports_accessibility_check: Bool
         let supports_macro_file_editor: Bool
         let supports_switch_key: Bool
-        let supports_excluded_apps: Bool
     }
 
     /// Trả về `SettingsCapabilities` của macOS qua FFI.
@@ -229,6 +211,13 @@ final class VntBridge {
             vnt_settings_load_json(nil)
         }
         guard let ptr = rawPtr else { return nil }
+        defer { vnt_free_string(ptr) }
+        return String(cString: ptr)
+    }
+
+    /// Đọc cấu hình kèm quy tắc trong `macros.txt` để nạp cho bộ gõ (không dùng để lưu lại).
+    static func loadConfigWithMacrosJSON(configPath: String) -> String? {
+        guard let ptr = configPath.withCString({ vnt_config_load_with_macros_json($0) }) else { return nil }
         defer { vnt_free_string(ptr) }
         return String(cString: ptr)
     }

@@ -1,6 +1,6 @@
-//! Bộ lập kế hoạch thi hành hành động (`planner`) và tính toán thời gian chờ theo hồ sơ ứng dụng.
+//! Bộ lập kế hoạch thi hành hành động (`planner`).
 
-use vntype_engine::{Action, AppProfile, FieldKind};
+use vntype_engine::{Action, FieldKind};
 
 use crate::field_policy;
 use crate::offset::{
@@ -9,36 +9,11 @@ use crate::offset::{
 };
 use crate::surrounding_guard::{SurroundingSnapshot, check_replace};
 
-/// Thời gian chờ tối thiểu (mili-giây) giữa lệnh xoá surrounding và lệnh chèn văn bản mới.
-pub const MIN_REPLACE_WAIT_MS: u32 = 3;
-
-/// Thời gian chờ tối đa (mili-giây) giữa lệnh xoá surrounding và lệnh chèn văn bản mới.
-pub const MAX_REPLACE_WAIT_MS: u32 = 60;
+/// Thời gian chờ (mili-giây) giữa lệnh xoá surrounding và lệnh chèn văn bản mới.
+pub const REPLACE_WAIT_MS: u32 = 3;
 
 /// Khoảng trễ bảo vệ (mili-giây) sau khi hoàn tất commit trước khi xả phím tiếp theo trong hàng đợi.
 pub const POST_COMMIT_DELAY_MS: u32 = 10;
-
-/// Tính thời gian chờ (mili-giây) trước khi commit sau khi đã xoá `delete_chars` ký tự.
-///
-/// # Examples
-///
-/// ```
-/// use vntype_adapter::{replace_wait_ms, MIN_REPLACE_WAIT_MS};
-/// use vntype_engine::AppProfile;
-///
-/// let p = AppProfile { wait_ack: Some(true), backspace_delay_ms: Some(5), delay_per_char_ms: Some(3), ..Default::default() };
-/// assert_eq!(replace_wait_ms(&p, 2), 11);
-/// assert_eq!(replace_wait_ms(&AppProfile::default(), 2), MIN_REPLACE_WAIT_MS);
-/// ```
-pub fn replace_wait_ms(profile: &AppProfile, delete_chars: u32) -> u32 {
-    if !profile.wait_ack.unwrap_or(false) {
-        return MIN_REPLACE_WAIT_MS;
-    }
-    let base = profile.backspace_delay_ms.unwrap_or(0);
-    let per_char = profile.delay_per_char_ms.unwrap_or(0);
-    let computed = base.saturating_add(per_char.saturating_mul(delete_chars));
-    computed.clamp(MIN_REPLACE_WAIT_MS, MAX_REPLACE_WAIT_MS)
-}
 
 /// Lượng văn bản cần xoá lùi trong một yêu cầu thay thế.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +161,7 @@ impl Plan {
 }
 
 /// Lập kế hoạch thi hành cho một [`AdapterAction`] trong ngữ cảnh [`PlanContext`].
-pub fn plan_action(action: &AdapterAction, context: &PlanContext<'_>, profile: &AppProfile) -> Plan {
+pub fn plan_action(action: &AdapterAction, context: &PlanContext<'_>) -> Plan {
     if field_policy::is_disabled(context.field_kind) {
         return Plan::pass("field-disabled");
     }
@@ -273,7 +248,7 @@ pub fn plan_action(action: &AdapterAction, context: &PlanContext<'_>, profile: &
                     delete_utf16,
                     delete_chars,
                     delete_bytes,
-                    wait_ms: replace_wait_ms(profile, delete_chars),
+                    wait_ms: REPLACE_WAIT_MS,
                     pass_key: *pass_key,
                     reason: "replace-trusted-direct",
                 };
@@ -293,7 +268,7 @@ pub fn plan_action(action: &AdapterAction, context: &PlanContext<'_>, profile: &
                 delete_utf16: check.delete_utf16,
                 delete_chars: check.delete_chars,
                 delete_bytes: check.delete_bytes,
-                wait_ms: replace_wait_ms(profile, check.delete_chars),
+                wait_ms: REPLACE_WAIT_MS,
                 pass_key: *pass_key,
                 reason: "replace-verified",
             }
@@ -307,10 +282,9 @@ pub fn plan_action(action: &AdapterAction, context: &PlanContext<'_>, profile: &
 pub fn plan_action_with_fallback(
     action: &AdapterAction,
     context: &PlanContext<'_>,
-    profile: &AppProfile,
     fallback: ReplaceFallback,
 ) -> Plan {
-    let plan = plan_action(action, context, profile);
+    let plan = plan_action(action, context);
     if plan.kind != PlanKind::FailSafe || !matches!(action, AdapterAction::Replace { .. }) {
         return plan;
     }
@@ -334,7 +308,7 @@ pub fn plan_action_with_fallback(
     }
 
     let trusted = PlanContext { allow_unverified_replace: true, ..*context };
-    plan_action(action, &trusted, profile)
+    plan_action(action, &trusted)
 }
 
 /// Chuyển vị trí con trỏ UTF-16 sang chỉ số byte UTF-8.
@@ -347,21 +321,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replace_wait_ms_respects_bounds_and_wait_ack() {
-        assert_eq!(replace_wait_ms(&AppProfile::default(), 5), MIN_REPLACE_WAIT_MS);
-        let p = AppProfile {
-            wait_ack: Some(true),
-            backspace_delay_ms: Some(10),
-            delay_per_char_ms: Some(20),
-            ..Default::default()
-        };
-        assert_eq!(replace_wait_ms(&p, 0), 10);
-        assert_eq!(replace_wait_ms(&p, 5), MAX_REPLACE_WAIT_MS);
-    }
-
-    #[test]
     fn plan_action_verified_and_failsafe() {
-        let profile = AppProfile::default();
         let snap = SurroundingSnapshot { text: "tiêng", cursor_utf16: 5, anchor_utf16: 5 };
         let ctx = PlanContext {
             field_kind: FieldKind::Text,
@@ -374,7 +334,7 @@ mod tests {
             delete: DeleteAmount::Chars(3),
             pass_key: false,
         };
-        let plan = plan_action(&act, &ctx, &profile);
+        let plan = plan_action(&act, &ctx);
         assert_eq!(plan.kind, PlanKind::Replace);
         assert_eq!(plan.delete_chars, 3);
         assert_eq!(plan.delete_utf16, 3);
@@ -382,9 +342,9 @@ mod tests {
         // Sai lệch surrounding -> FailSafe, với StaleSurrounding fallback sẽ cho Replace
         let stale_snap = SurroundingSnapshot { text: "tiê", cursor_utf16: 3, anchor_utf16: 3 };
         let stale_ctx = PlanContext { surrounding: Some(stale_snap), ..ctx };
-        assert_eq!(plan_action(&act, &stale_ctx, &profile).kind, PlanKind::FailSafe);
+        assert_eq!(plan_action(&act, &stale_ctx).kind, PlanKind::FailSafe);
         assert_eq!(
-            plan_action_with_fallback(&act, &stale_ctx, &profile, ReplaceFallback::StaleSurrounding).kind,
+            plan_action_with_fallback(&act, &stale_ctx, ReplaceFallback::StaleSurrounding).kind,
             PlanKind::Replace
         );
 
@@ -392,7 +352,7 @@ mod tests {
         let sel_snap = SurroundingSnapshot { text: "tiêng", cursor_utf16: 5, anchor_utf16: 2 };
         let sel_ctx = PlanContext { surrounding: Some(sel_snap), ..ctx };
         assert_eq!(
-            plan_action_with_fallback(&act, &sel_ctx, &profile, ReplaceFallback::Always).kind,
+            plan_action_with_fallback(&act, &sel_ctx, ReplaceFallback::Always).kind,
             PlanKind::FailSafe
         );
     }

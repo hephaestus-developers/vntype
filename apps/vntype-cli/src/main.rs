@@ -1,7 +1,7 @@
 //! Công cụ dòng lệnh `vntype` phục vụ kiểm thử nhanh, chuyển đổi bảng mã và chẩn đoán cấu hình.
 
 use vntype_adapter::{AdapterController, Effect};
-use vntype_config::{ToneStyle, default_app_profiles, default_config_path, load_config_or_default};
+use vntype_config::{ToneStyle, default_config_path, load_config_or_default};
 use vntype_core::convert_charset;
 use vntype_engine::{Config, KeyEvent, OutputMode};
 
@@ -140,11 +140,6 @@ fn main() {
         let cfg = load_config_or_default(&path);
         println!("Đường dẫn cấu hình: {}", path.display());
         println!("Kiểu gõ hiện tại: {}", cfg.input_method);
-        println!(
-            "Hồ sơ ứng dụng: {} mặc định, {} ghi đè",
-            default_app_profiles().len(),
-            cfg.app_profiles.len()
-        );
         return;
     }
 

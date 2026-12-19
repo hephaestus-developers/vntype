@@ -18,7 +18,7 @@ VntypeEngine::VntypeEngine(Instance *instance)
 void VntypeEngine::activate(const InputMethodEntry &, InputContextEvent &event) {
     auto *ic = event.inputContext();
     if (auto *state = ic->propertyFor(&factory_)) {
-        state->activate(ic->program());
+        state->activate();
     }
 }
 

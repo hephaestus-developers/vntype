@@ -23,7 +23,7 @@ VNType được thiết kế theo **kiến trúc phân tầng / lục giác (Hex
                                    v
 +-----------------------------------------------------------------------+
 |  vntype-engine (ImeSession, Ports, MacroTable, Dictionary)            |
-|  vntype-config (Config schema, AppProfile, atomic_save, macros.txt)   |
+|  vntype-config (Config schema, atomic_save, macros.txt)               |
 +----------------------------------+------------------------------------+
                                    |
                                    v
@@ -43,8 +43,8 @@ VNType được thiết kế theo **kiến trúc phân tầng / lục giác (Hex
 
 1. **`vntype-syllable` (`no_std`)**: Phân tích âm tiết tiếng Việt (`onset`, `cluster`, `coda`), tổ hợp/phân rã Unicode (`compose_char`, `decompose_char`), đặt dấu thanh (`ToneStyle::New` / `Old`) và kiểm tra chính tả (`Status::{Valid, Partial, Invalid}`).
 2. **`vntype-core` (`no_std`)**: Bộ biến đổi phím tăng dần (`Composer`), bảng luật Strategy (`InputMethodSpec` cho `Telex`, `Simple Telex`, `VNI`, `VIQR`), phép nghịch đảo khôi phục phím thô (`rebuild`, `to_raw`), tính diff xóa/chèn tối thiểu (`diff`) và chuyển đổi bảng mã (`charset`).
-3. **`vntype-config`**: Định nghĩa `Config`, `AppProfile`, chuẩn hóa `app_id`, đọc/lưu cấu hình nguyên tử (`save_config_atomic`) và nạp tệp gõ tắt `macros.txt`.
-4. **`vntype-engine`**: Tầng ứng dụng (`ImeSession`), quản lý trạng thái một phiên gõ, tra từ điển (`WordListDictionary`), bung gõ tắt (`macro_table`) và định nghĩa các cổng (`ConfigStore`, `AppContext`, `SurroundingText`, `Dictionary`).
+3. **`vntype-config`**: Định nghĩa `Config`, đọc/lưu cấu hình nguyên tử (`save_config_atomic`) và nạp tệp gõ tắt `macros.txt`.
+4. **`vntype-engine`**: Tầng ứng dụng (`ImeSession`), quản lý trạng thái một phiên gõ, tra từ điển (`WordListDictionary`), bung gõ tắt (`macro_table`) và định nghĩa các cổng (`ConfigStore`, `SurroundingText`, `Dictionary`).
 5. **`vntype-adapter`**: Chuẩn hóa giao thức với OS thông qua `AdapterController`, quy đổi offset UTF-8 / UTF-16 / `char` (`offset`), áp dụng chính sách ô nhập nhạy cảm (`field_policy`), xác minh văn bản xung quanh (`surrounding_guard`) và sinh danh sách `Effect` nguyên tử.
 6. **`vntype-ffi`**: Phơi bày `AdapterController` và chuyển đổi bảng mã ra C ABI (`include/vntype.h`, `catch_unwind` an toàn) cho Fcitx5 (C++) và macOS (Swift).
 7. **`vntype-settings-core`**: Chia sẻ `SettingsViewModel` và `PlatformCapabilities` giữa GTK3 (Linux), Win32 (Windows) và SwiftUI (macOS).
@@ -93,11 +93,11 @@ VNType hỗ trợ hai mô hình `OutputMode` tùy theo năng lực của nền t
    - **Ưu điểm**: Không gây nhấp nháy xóa-chèn liên tục trên từng phím; ứng dụng không bị rối lịch sử Undo.
 2. **`OutputMode::Replace`** (dùng trên **Windows Hook** hoặc app không hỗ trợ preedit):
    - Mọi ký tự được gửi trực tiếp vào ứng dụng; khi cần bỏ dấu/đổi dấu, `diff` tính phần hậu tố thay đổi (`delete_chars` + `insert`).
-   - Hỗ trợ giao dịch bất đồng bộ 2 pha (`async_replace = true`): xóa lùi trước → chờ `WaitMs` (tính từ `AppProfile`) → chèn chuỗi mới sau, tránh xung đột thứ tự phím trong Electron/trình duyệt.
+   - Hỗ trợ giao dịch bất đồng bộ 2 pha (`async_replace = true`): xóa lùi trước → chờ `WaitMs` (`REPLACE_WAIT_MS`) → chèn chuỗi mới sau, tránh xung đột thứ tự phím trong Electron/trình duyệt.
 
 ### Cơ chế *Adopt Previous Word* & *Fail-Safe*
 
-- **Adopt (`edit_previous_word`)**: Khi người dùng đã commit một từ rồi nhấn `Backspace` (hoặc gõ tiếp phím sửa dấu) ngay sát sau từ đó, adapter đọc chuỗi trước con trỏ từ `SurroundingText`, tách từ cuối cùng và nạp ngược vào `ImeSession` (`is_adopted() = true`) bằng `rebuild`, cho phép sửa dấu tự nhiên mà không cần xóa cả từ.
+- **Adopt (`edit_previous_word`)**: Khi người dùng đã commit một từ rồi gõ phím sửa dấu ngay sát sau từ đó (kể cả sau khi xoá dấu cách), adapter đọc chuỗi trước con trỏ từ `SurroundingText`, tách từ cuối cùng và nạp ngược vào `ImeSession` (`is_adopted() = true`) bằng `rebuild`, cho phép sửa dấu tự nhiên mà không cần xóa cả từ.
 - **Fail-Safe**: Nếu xảy ra lỗi hoặc chuyển trạng thái đột ngột khi đang ở chế độ `Preedit` và từ chưa từng được commit (`!was_adopted && !before_display.is_empty()`), `AdapterController` bắt buộc phát `Effect::CommitText(before_display)` trước khi `ClearPreedit` và `reset()` để **không bao giờ bị mất chữ người dùng đang gõ**.
 
 ---

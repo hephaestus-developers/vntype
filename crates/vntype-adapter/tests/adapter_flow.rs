@@ -15,7 +15,7 @@ fn end_to_end_surrogate_surrounding_hotkey_and_config_patch() {
 
     // Đổi cấu hình sang VNI + switch_key Alt+, qua JSON patch và kiểm tra Alt+, tăng config_version
     assert!(ctrl.apply_config_json(r#"{"input_method": "vni", "switch_key": "alt_comma"}"#).is_some());
-    ctrl.focus_changed(Some("chrome"));
+    ctrl.focus_changed();
     let v0 = ctrl.config_version();
     let mut alt_comma = KeyEvent::ch(',');
     alt_comma.alt = true;

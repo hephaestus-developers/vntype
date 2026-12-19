@@ -4,7 +4,7 @@
 //! - [`offset`]: Quy đổi chính xác giữa Byte UTF-8, Unicode scalar (`char`) và đơn vị mã UTF-16.
 //! - [`field_policy`]: Chính sách bảo mật và an toàn cho ô mật khẩu, số, email, thanh địa chỉ URL và terminal.
 //! - [`surrounding_guard`]: Kiểm tra an toàn văn bản xung quanh trước khi xoá lùi (`Replace`).
-//! - [`planner`]: Lập kế hoạch thi hành (`Plan`) cùng thời gian trễ (`wait_ms`) từ `AppProfile`.
+//! - [`planner`]: Lập kế hoạch thi hành (`Plan`) cùng thời gian trễ (`wait_ms`).
 //! - [`controller`]: Máy trạng thái [`AdapterController`] phát sinh danh sách hiệu ứng nguyên tử ([`Effect`]),
 //!   tự động xử lý chốt chữ trước khi huỷ trong trường hợp `FailSafe` và quản lý hàng đợi giao dịch.
 
@@ -21,8 +21,7 @@ pub use offset::{
     next_codepoint, utf16_len, utf16_prefix, utf16_suffix, utf16_to_byte_offset, utf16_to_char_offset,
 };
 pub use planner::{
-    AdapterAction, DeleteAmount, MAX_REPLACE_WAIT_MS, MIN_REPLACE_WAIT_MS, POST_COMMIT_DELAY_MS, Plan,
-    PlanContext, PlanKind, ReplaceFallback, plan_action, plan_action_with_fallback, replace_wait_ms,
-    utf16_cursor_to_byte,
+    AdapterAction, DeleteAmount, POST_COMMIT_DELAY_MS, Plan, PlanContext, PlanKind, REPLACE_WAIT_MS,
+    ReplaceFallback, plan_action, plan_action_with_fallback, utf16_cursor_to_byte,
 };
 pub use surrounding_guard::{ReplaceCheck, SurroundingSnapshot, check_replace};

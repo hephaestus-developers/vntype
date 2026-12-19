@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use vntype_config::{
-    Config, ConfigError, ToneStyle, UnicodeForm, ensure_macros_file, load_config_or_default,
-    load_macros_file, save_config_atomic,
+    Config, ConfigError, ToneStyle, UnicodeForm, ensure_macros_file, load_config_file,
+    load_config_or_default, load_macros_file, macros_path_for_config, save_config_atomic,
 };
 use vntype_core::{CHARSETS, InputMethodSpec, normalize_charset};
 
@@ -87,19 +87,24 @@ impl SettingsViewModel {
     }
 
     /// Lưu bản thảo cấu hình xuống đĩa một cách nguyên tử.
+    ///
+    /// Chỉ ghi các khoá người dùng đã đổi ở đây, để giữ thay đổi mà nơi khác (menu IBus, khay hệ thống)
+    /// vừa lưu trong lúc cửa sổ cài đặt đang mở.
     pub fn apply_and_save(&mut self) -> Result<(), ConfigError> {
-        save_config_atomic(&self.config_path, &self.draft)?;
-        self.saved = self.draft.clone();
+        let mut merged = self.draft.clone();
+        if let Ok(disk) = load_config_file(&self.config_path) {
+            let saved = serde_json::to_value(&self.saved)?;
+            let mut patch = serde_json::to_value(&self.draft)?;
+            if let Some(map) = patch.as_object_mut() {
+                map.retain(|k, v| saved.get(k) != Some(v));
+            }
+            merged = disk.apply_json_patch(&patch.to_string()).unwrap_or(merged);
+        }
+        save_config_atomic(&self.config_path, &merged)?;
+        self.draft = merged.clone();
+        self.saved = merged;
         Ok(())
     }
-}
-
-/// Suy ra đường dẫn `macros.txt` nằm cùng thư mục với `config_path` (hoặc theo `VNTYPE_MACROS`).
-pub fn macros_path_for_config(config_path: &Path) -> PathBuf {
-    std::env::var_os("VNTYPE_MACROS")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config_path.with_file_name("macros.txt"))
 }
 
 /// Kiểm tra tính hợp lệ của chuỗi JSON cấu hình và lưu nguyên tử xuống `config_path`.
@@ -136,6 +141,13 @@ mod tests {
 
         vm.apply_and_save().unwrap();
         assert!(!vm.is_dirty());
+
+        // Nơi khác đổi một khoá trong lúc cửa sổ đang mở: không được ghi đè
+        validate_and_save_json(&cfg_path, r#"{"smart_caps":true}"#).unwrap();
+        vm.draft.w_as_u = true;
+        vm.apply_and_save().unwrap();
+        assert!(vm.saved.smart_caps && vm.saved.w_as_u);
+        assert_eq!(vm.saved.input_method, "vni");
 
         let macros_path = vm.ensure_macros_file().unwrap();
         assert!(macros_path.exists());

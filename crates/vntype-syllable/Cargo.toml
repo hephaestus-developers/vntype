@@ -3,6 +3,7 @@ name = "vntype-syllable"
 description = "Mô hình âm vị học, tách âm tiết, kiểm tra chính tả và đặt dấu thanh tiếng Việt."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true

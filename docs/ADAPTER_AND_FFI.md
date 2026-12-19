@@ -30,7 +30,7 @@ Thay vì để từng nền tảng tự đoán cách xử lý sự kiện phím,
 - `check_replace` xác minh:
   1. Con trỏ không nằm trong vùng bôi đen (`cursor_utf16 == anchor_utf16`).
   2. Chuỗi trước con trỏ trong `SurroundingSnapshot` khớp hậu tố `before_display`.
-- `replace_wait_ms(profile, delete_chars)` tính thời gian trễ an toàn (`MIN_REPLACE_WAIT_MS`..`MAX_REPLACE_WAIT_MS`) dựa trên `AppProfile` khi bật `async_replace`.
+- `REPLACE_WAIT_MS` (3 ms) là thời gian chờ cố định giữa bước xoá và bước chèn khi bật `async_replace`.
 
 ### D. `offset.rs`
 

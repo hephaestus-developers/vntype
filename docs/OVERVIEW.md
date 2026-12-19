@@ -26,7 +26,7 @@
 | :--- | :--- |
 | **Kiểu gõ** | `Telex`, `Simple Telex`, `VNI`, `VIQR` |
 | **Bảng mã** | 16+ bảng mã & định dạng (`Unicode NFC/NFD`, `TCVN3`, `VNI-Windows`, `VIQR`, `CP1258`, `VISCII`, `VPS`, `BKHCM1/2`, `Vietware`, chuỗi escape...) |
-| **Tính năng gõ** | Quy tắc dấu mới/cũ, kiểm tra chính tả, gõ tự do (`free_typing`), khôi phục phím thô (`auto_restore_keys`), sửa từ trước (`edit_previous_word`), tự viết hoa, gõ tắt (`macros.txt`), bật/tắt theo app (`AppProfile`) |
+| **Tính năng gõ** | Quy tắc dấu mới/cũ, kiểm tra chính tả, gõ tự do (`free_typing`), khôi phục phím thô (`auto_restore_keys`), sửa từ trước (`edit_previous_word`), tự viết hoa, gõ tắt (`macros.txt`) |
 | **Linux** | IBus (`vntype-ibus` thuần Rust qua D-Bus) & Fcitx5 (`libvntype.so` qua `vntype-ffi`), GTK3 Settings (`vntype-linux-settings`) |
 | **Windows** | `WH_KEYBOARD_LL` Hook + System Tray (`vntype-hook`), TSF COM DLL (`vntype_tsf.dll`), Win32 Settings (`vntype-settings`) |
 | **macOS** | InputMethodKit (`VNTypeIM` bằng Swift qua `vntype-ffi`), SwiftUI Preferences |

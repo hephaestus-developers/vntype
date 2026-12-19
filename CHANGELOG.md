@@ -6,11 +6,45 @@ Tất cả thay đổi đáng chú ý của **VNType** được ghi lại tại 
 
 ## [Unreleased]
 
+## [2026.12.2] - 2026-12-19
+
+### Removed
+
+- **`vntype-engine`**: Bỏ khôi phục từ khi xoá dấu cách (`restore_after_space`) và hoàn tác gõ tắt (`macro_undo`), cùng các tuỳ chọn tương ứng trên mọi nền tảng. `Backspace` giờ luôn xoá đúng một ký tự đang hiển thị. Khoá cũ trong `config.json` được bỏ qua. Để sửa dấu từ vừa gõ, dùng `edit_previous_word`.
+- Bỏ hoàn toàn hồ sơ theo ứng dụng (`AppProfile`, `app_profiles`), gồm độ trễ, kiểu gõ và chế độ xuất chữ riêng cho từng ứng dụng; khoá cũ trong `config.json` được bỏ qua.
+- **`vntype-fcitx5`, macOS**: Luôn dùng vùng gạch chân (Preedit), kể cả trong terminal.
+- Bỏ danh sách loại trừ (`excluded_apps`) và bật/tắt theo từng ứng dụng (`per_app_mode`, `app_modes`). Trạng thái bật/tắt tiếng Việt giờ dùng chung (`default_vietnamese`).
+- **`vntype-ffi`**: Bỏ `vnt_controller_app_profile_json` và `vnt_controller_profile_output_mode`; `vnt_controller_focus_changed` không còn tham số `app_id`.
+- Bỏ gõ tắt cụm nhiều từ và gõ tắt khi đang tắt tiếng Việt (`macro_in_off_mode`); cả hai gần như không hoạt động trên mọi nền tảng.
+
+### Added
+
+- **`vntype-ffi`**: Thêm `vnt_config_load_with_macros_json`.
+
+### Changed
+
+- **`vntype-ibus`**: Đã chọn VNType thì luôn gõ tiếng Việt, không phụ thuộc `default_vietnamese`; việc chuyển Việt/Anh do IBus đảm nhận. Bỏ ô "Bật tiếng Việt mặc định" trong cửa sổ cài đặt Linux.
+- **`vntype-engine`**: Chỉ giữ nguyên phím thô sau `.`, `/`, `-`, ... trong ô địa chỉ web. Ở ô văn bản thường, `và/hoặc` hay `Hà-Nội` gõ được bình thường.
+
 ### Fixed
 
+- **`vntype-fcitx5`**: Không gõ tiếng Việt trong ô mật khẩu khi quay lại ô đó từ lần thứ hai.
+- **`vntype-fcitx5`**: Phím chuyển Việt/Anh áp dụng cho mọi cửa sổ và được lưu lại.
+- **`vntype-fcitx5`, Windows, macOS**: Nạp gõ tắt từ `macros.txt`; trước đây chỉ IBus đọc tệp này.
+- **`vntype-engine`**: Từ đầu dòng mới sau dấu câu + `Enter`, hoặc sau phím di chuyển, có dấu bình thường.
+- **`vntype-engine`**: Gõ tắt vẫn bung khi từ khoá bị khôi phục về phím thô (ví dụ `text`).
+- **`vntype-config`**: Một giá trị sai trong `config.json` không còn làm mất các tuỳ chọn khác; tệp hỏng cú pháp được chép sang `config.json.bak` trước khi ghi đè.
+- **Ứng dụng cài đặt**: Không ghi đè thay đổi được lưu từ nơi khác (menu IBus, khay hệ thống) trong lúc cửa sổ đang mở.
+- **Windows**: Phím chuyển Việt/Anh áp dụng cho cả ứng dụng dùng TSF; TSF nhận ra ô mật khẩu qua `InputScope` và không nạp lại cấu hình giữa từ.
+- **Windows**: Bấm chuột hoặc đổi cửa sổ giữa từ không còn làm phím kế tiếp xoá nhầm chữ.
+- **`vntype-ffi`**: Bổ sung các hàm còn thiếu trong `symbols.exports`.
+- Nâng `serde_json` lên 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
+- **`vntype-ibus`**: Không làm hỏng chữ khi văn bản chứa ký tự ẩn `U+200B`; ký tự này được coi là ranh giới từ.
+- **`vntype-ibus`**: Xử lý `ContentType` đúng thứ tự với phím, không bắt phím đầu tiên khi ô vừa chuyển thành ô mật khẩu.
+- **`vntype-ibus`**: Tự khởi tạo lại engine khi gặp lỗi nội bộ và giữ chữ đang gõ, không cần chọn lại bộ gõ.
 - **`vntype-ibus`**: Nhận diện terminal (`IBUS_INPUT_PURPOSE_TERMINAL`); giữ loại ô nhập (gồm mật khẩu) khi focus quay về; `ContentType` lặp lại không chốt từ đang gõ.
 - **`vntype-engine`, `vntype-adapter`**: Trong terminal, `Escape` giữ chữ có dấu và tới được chương trình (Vim); không nạp lại từ cũ, bỏ qua surrounding không đáng tin, không tự viết hoa lệnh.
-- **`vntype-engine`**: Giữ trạng thái escaped/literal qua `restore_after_space` và `Backspace`, để `exit` (gõ `exxit`) không bị ghép lại thành `ẽ`.
+- **`vntype-engine`**: Giữ trạng thái escaped/literal qua `Backspace`, để `exit` (gõ `exxit`) không bị ghép lại thành `ẽ`.
 - **`vntype-engine`, `vntype-adapter`, `vntype-ibus`**: Không khôi phục hoặc thay thế từ đã chốt khi ứng dụng không cung cấp surrounding text (ví dụ terminal).
 - **`vntype-core`**: Ghi nhận cờ `undo_repeat` khi hoàn tác dấu bằng phím lặp liền kề (`ww`, `aaa`, ...) để không khôi phục ngược lại chuỗi phím thô khi gõ tiếp (ví dụ `dowwn` → `down`).
 

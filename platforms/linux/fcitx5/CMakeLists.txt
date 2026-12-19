@@ -60,4 +60,21 @@ if(BUILD_TESTING)
         target_link_libraries(vntype-fcitx5-test PRIVATE dl pthread m)
     endif()
     add_test(NAME vntype-fcitx5 COMMAND vntype-fcitx5-test)
+
+    if(NOT VNTYPE_FCITX5_TEST_ONLY)
+        add_executable(vntype-fcitx5-state-test
+            src/ic_state.cpp
+            tests/test_ic_state.cpp)
+        target_compile_features(vntype-fcitx5-state-test PRIVATE cxx_std_20)
+        target_compile_options(vntype-fcitx5-state-test PRIVATE -Wall -Wextra -Wpedantic)
+        target_include_directories(vntype-fcitx5-state-test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../../crates/vntype-ffi/include")
+        target_link_libraries(vntype-fcitx5-state-test PRIVATE
+            Fcitx5::Core
+            Fcitx5::Utils
+            "${VNTYPE_STATIC_LIB}"
+            dl pthread m)
+        add_test(NAME vntype-fcitx5-state COMMAND vntype-fcitx5-state-test)
+    endif()
 endif()

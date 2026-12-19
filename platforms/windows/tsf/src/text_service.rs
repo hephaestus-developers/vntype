@@ -12,7 +12,6 @@ use crate::input_scope::resolve_field_kind_from_scopes;
 pub struct VntypeTextService {
     controller: AdapterController,
     composition: CompositionTracker,
-    active_app: String,
 }
 
 impl VntypeTextService {
@@ -21,7 +20,6 @@ impl VntypeTextService {
         VntypeTextService {
             controller: AdapterController::new(config, OutputMode::Preedit),
             composition: CompositionTracker::default(),
-            active_app: String::new(),
         }
     }
 
@@ -32,8 +30,7 @@ impl VntypeTextService {
         input_scopes: &[i32],
         backend: &mut B,
     ) {
-        self.active_app = app_name.to_string();
-        let focus_effects = self.controller.focus_changed(Some(app_name));
+        let focus_effects = self.controller.focus_changed();
         apply_effects_in_edit_session(&focus_effects, &mut self.composition, backend);
 
         let kind = resolve_field_kind_from_scopes(input_scopes, app_name);
@@ -118,29 +115,27 @@ pub mod win_tsf {
         ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfDocumentMgr,
         ITfEditSession, ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfSource,
         ITfTextInputProcessor_Impl, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfThreadMgr,
-        ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ES_READWRITE, TF_ES_SYNC,
+        ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC,
     };
     use windows_core::{BOOL, IUnknownImpl, Interface, Ref, implement};
 
-    use vntype_config::{default_config_path, load_config_or_default};
-    use vntype_engine::KeyEvent;
+    use vntype_config::{default_config_path, load_config_with_macros};
+    use vntype_engine::{FieldKind, KeyEvent};
     use vntype_win_ipc::win_shm::SharedRoutingMapping;
 
     use crate::composition::CompositionTracker;
     use crate::decrement_dll_ref;
-    use crate::edit_session::win_edit_session::WinEditSession;
+    use crate::edit_session::win_edit_session::{InputScopeSession, WinEditSession};
     use crate::increment_dll_ref;
     use crate::input_scope::resolve_field_kind_from_scopes;
 
     use super::VntypeTextService;
 
-    fn current_process_info() -> (u32, String) {
-        let pid = std::process::id();
+    fn current_app_name() -> String {
         let mut buf = [0u16; 512];
         let len = unsafe { GetModuleFileNameW(None, &mut buf) };
         let full = String::from_utf16_lossy(&buf[..len as usize]);
-        let app = Path::new(&full).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-        (pid, app)
+        Path::new(&full).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase()
     }
 
     fn current_modifiers() -> (bool, bool, bool) {
@@ -179,12 +174,13 @@ pub mod win_tsf {
         thread_mgr_cookie: RefCell<u32>,
         routing: Option<SharedRoutingMapping>,
         last_config_gen: RefCell<u64>,
+        app_name: String,
     }
 
     impl WinTextService {
         pub fn new() -> Self {
             increment_dll_ref();
-            let cfg = load_config_or_default(default_config_path());
+            let cfg = load_config_with_macros(default_config_path());
             let routing = SharedRoutingMapping::open_or_create().ok();
             let cfg_gen =
                 routing.as_ref().map(|r| r.config_generation.load(Ordering::Acquire)).unwrap_or(0);
@@ -197,19 +193,40 @@ pub mod win_tsf {
                 thread_mgr_cookie: RefCell::new(0),
                 routing,
                 last_config_gen: RefCell::new(cfg_gen),
+                app_name: current_app_name(),
             }
         }
 
         fn maybe_reload_config(&self) {
+            // Đang soạn dở thì chờ hết từ, nếu không chữ trong vùng soạn sẽ lệch với bộ gõ mới.
+            if self.tracker.borrow().active {
+                return;
+            }
             let Some(routing) = &self.routing else {
                 return;
             };
             let cfg_gen = routing.config_generation.load(Ordering::Acquire);
             if cfg_gen != *self.last_config_gen.borrow() {
-                let cfg = load_config_or_default(default_config_path());
+                let cfg = load_config_with_macros(default_config_path());
                 *self.service.borrow_mut() = VntypeTextService::new(cfg);
                 *self.last_config_gen.borrow_mut() = cfg_gen;
             }
+        }
+
+        /// Đọc `InputScope` tại con trỏ; `None` nếu ứng dụng không cho khoá đọc đồng bộ.
+        fn query_field_kind(&self, context: &ITfContext) -> Option<FieldKind> {
+            let client_id = *self.client_id.borrow();
+            if client_id == 0 {
+                return None;
+            }
+            let scopes = Rc::new(RefCell::new(None));
+            let session: ITfEditSession =
+                InputScopeSession::new(context.clone(), Rc::clone(&scopes)).into();
+            unsafe {
+                let _ = context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READ);
+            }
+            let found = scopes.borrow_mut().take();
+            found.map(|s: Vec<i32>| resolve_field_kind_from_scopes(&s, &self.app_name))
         }
 
         fn run_edit_session(
@@ -323,7 +340,7 @@ pub mod win_tsf {
             _pdimprevfocus: Ref<'_, ITfDocumentMgr>,
         ) -> windows_core::Result<()> {
             self.maybe_reload_config();
-            let (pid, app) = current_process_info();
+            let pid = std::process::id();
             if pdimfocus.is_null() {
                 if let Some(routing) = &self.routing {
                     routing.clear_tsf_active(pid);
@@ -336,8 +353,8 @@ pub mod win_tsf {
             }
 
             let mut svc = self.service.borrow_mut();
-            let focus_effects = svc.controller.focus_changed(Some(&app));
-            let kind = resolve_field_kind_from_scopes(&[], &app);
+            let focus_effects = svc.controller.focus_changed();
+            let kind = resolve_field_kind_from_scopes(&[], &self.app_name);
             let field_effects = svc.controller.set_field_kind(kind);
             drop(svc);
 
@@ -404,7 +421,15 @@ pub mod win_tsf {
             let ctx = pic.ok()?;
             let ev = translate_tsf_key(wparam, lparam);
             let vk = (wparam.0 & 0xFFFF) as u32;
-            let effects = self.service.borrow_mut().controller.process_key(ev, vk);
+            // Ô mật khẩu trong cùng một tài liệu không phát `OnSetFocus`, nên phải hỏi trước mỗi từ.
+            let composing = self.tracker.borrow().active;
+            let kind = if composing { None } else { self.query_field_kind(ctx) };
+            let effects = {
+                let mut svc = self.service.borrow_mut();
+                let mut effects = kind.map(|k| svc.controller.set_field_kind(k)).unwrap_or_default();
+                effects.extend(svc.controller.process_key(ev, vk));
+                effects
+            };
             let eaten = self.run_edit_session(ctx, effects, self.to_interface());
             Ok(BOOL::from(eaten))
         }

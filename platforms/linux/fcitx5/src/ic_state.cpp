@@ -7,8 +7,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
-#include <sstream>
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/log.h>
@@ -37,30 +35,33 @@ std::filesystem::path resolveConfigPath() {
     return "config.json";
 }
 
-std::string readFileIfExists(const std::filesystem::path &path) {
-    std::ifstream in(path);
-    if (!in.is_open()) {
-        return {};
+std::filesystem::path resolveMacrosPath(const std::filesystem::path &configPath) {
+    if (const char *custom = std::getenv("VNTYPE_MACROS"); custom && *custom) {
+        return custom;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
+    return configPath.parent_path() / "macros.txt";
+}
+
+std::optional<std::filesystem::file_time_type> fileMtime(const std::filesystem::path &path) {
+    std::error_code ec;
+    auto mtime = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return mtime;
 }
 
 } // namespace
 
 VntypeIcState::VntypeIcState(EventLoop &eventLoop, InputContext *ic,
                              const std::string &initialConfigJson)
-    : eventLoop_(eventLoop), ic_(ic), configPath_(resolveConfigPath()) {
+    : eventLoop_(eventLoop), ic_(ic), configPath_(resolveConfigPath()),
+      macrosPath_(resolveMacrosPath(configPath_)) {
     std::string cfgJson = initialConfigJson;
     if (cfgJson.empty()) {
-        cfgJson = readFileIfExists(configPath_);
-        std::error_code ec;
-        auto mtime = std::filesystem::last_write_time(configPath_, ec);
-        if (!ec) {
-            configMtime_ = mtime;
-            hasConfigMtime_ = true;
-        }
+        configMtime_ = fileMtime(configPath_);
+        macrosMtime_ = fileMtime(macrosPath_);
+        cfgJson = loadConfigJson();
     }
     controller_ = vnt_controller_new(cfgJson.empty() ? nullptr : cfgJson.c_str(), VNT_MODE_PREEDIT);
     if (!controller_) {
@@ -111,15 +112,15 @@ bool VntypeIcState::isEnabled() const {
     return controller_ && vnt_controller_is_enabled(controller_);
 }
 
-void VntypeIcState::activate(const std::string &program) {
+void VntypeIcState::activate() {
     if (!controller_) {
         return;
     }
-    VntEffectList list = vnt_controller_focus_changed(
-        controller_, program.empty() ? nullptr : program.c_str());
+    // Ô khác có thể vừa bật/tắt tiếng Việt hoặc đổi cấu hình
+    maybeReloadConfig();
+    VntEffectList list = vnt_controller_focus_changed(controller_);
     executeEffects(list, nullptr);
     syncFieldKind();
-    syncOutputMode();
 }
 
 void VntypeIcState::deactivate(InputContextEvent &event) {
@@ -157,6 +158,34 @@ void VntypeIcState::toggleVietnamese() {
     }
     VntEffectList list = vnt_controller_toggle_vietnamese(controller_);
     executeEffects(list, nullptr);
+    persistToggle();
+}
+
+std::string VntypeIcState::loadConfigJson() const {
+    char *json = vnt_config_load_with_macros_json(configPath_.c_str());
+    std::string out = json ? json : "";
+    vnt_free_string(json);
+    // Ctrl+Shift không được xử lý ở đây, nên trạng thái "tắt" sẽ không có phím nào bật lại được
+    const std::string off = "\"default_vietnamese\":false";
+    if (out.find("\"switch_key\":\"ctrl_shift\"") != std::string::npos) {
+        if (const auto pos = out.find(off); pos != std::string::npos) {
+            out.replace(pos, off.size(), "\"default_vietnamese\":true");
+        }
+    }
+    return out;
+}
+
+/** Lưu trạng thái Việt/Anh vừa đổi để mọi ô nhập khác dùng chung. */
+void VntypeIcState::persistToggle() {
+    const uint64_t version = vnt_controller_config_version(controller_);
+    if (version == configVersion_) {
+        return;
+    }
+    configVersion_ = version;
+    const char *json = isEnabled() ? "{\"default_vietnamese\":true}" : "{\"default_vietnamese\":false}";
+    if (!vnt_settings_validate_and_save_json(configPath_.c_str(), json)) {
+        FCITX_WARN() << "vntype: không lưu được trạng thái bật/tắt tiếng Việt";
+    }
 }
 
 void VntypeIcState::reloadConfig(const std::string &configJson) {
@@ -210,26 +239,9 @@ void VntypeIcState::syncFieldKind() {
     } else if (flags.test(CapabilityFlag::Terminal)) {
         kind = VNT_FIELD_TERMINAL;
     }
-    if (kind != fieldKind_) {
-        fieldKind_ = kind;
-        VntEffectList list = vnt_controller_set_field_kind(controller_, kind);
-        executeEffects(list, nullptr);
-    }
-}
-
-void VntypeIcState::syncOutputMode() {
-    if (!controller_ || !ic_) {
-        return;
-    }
-    const uint32_t wanted = vnt_controller_profile_output_mode(controller_);
-    const bool hasSur = ic_->capabilityFlags().test(CapabilityFlag::SurroundingText) &&
-                        ic_->surroundingText().isValid();
-    const uint32_t target = (wanted == 2 && hasSur) ? VNT_MODE_REPLACE : VNT_MODE_PREEDIT;
-    if (target != mode_) {
-        mode_ = target;
-        VntEffectList list = vnt_controller_set_output_mode(controller_, target);
-        executeEffects(list, nullptr);
-    }
+    // Không nhớ đệm ở đây: lõi đặt lại loại ô khi đổi tiêu điểm và tự bỏ qua giá trị trùng
+    VntEffectList list = vnt_controller_set_field_kind(controller_, kind);
+    executeEffects(list, nullptr);
 }
 
 void VntypeIcState::keyEvent(KeyEvent &event) {
@@ -251,13 +263,13 @@ void VntypeIcState::keyEvent(KeyEvent &event) {
             maybeReloadConfig();
         }
         syncFieldKind();
-        syncOutputMode();
         syncSurrounding();
     }
 
     VntEffectList list = vnt_controller_process_key(
         controller_, key.c_str(), ctrl, alt, meta, static_cast<uint32_t>(raw.sym()));
     executeEffects(list, &event);
+    persistToggle();
 }
 
 void VntypeIcState::executeEffects(const VntEffectList &list, KeyEvent *currentEvent) {
@@ -334,6 +346,7 @@ void VntypeIcState::scheduleTimer(uint32_t waitMs) {
             if (controller_) {
                 VntEffectList list = vnt_controller_on_timer_tick(controller_);
                 executeEffects(list, nullptr);
+                persistToggle();
             }
             return false;
         });
@@ -354,18 +367,19 @@ void VntypeIcState::clearPreedit() {
 }
 
 void VntypeIcState::maybeReloadConfig() {
-    std::error_code ec;
-    auto mtime = std::filesystem::last_write_time(configPath_, ec);
-    if (ec) {
+    if (vnt_controller_is_busy(controller_)) {
         return;
     }
-    if (!hasConfigMtime_ || mtime != configMtime_) {
-        configMtime_ = mtime;
-        hasConfigMtime_ = true;
-        std::string json = readFileIfExists(configPath_);
-        if (!json.empty()) {
-            reloadConfig(json);
-        }
+    const auto configMtime = fileMtime(configPath_);
+    const auto macrosMtime = fileMtime(macrosPath_);
+    if (configMtime == configMtime_ && macrosMtime == macrosMtime_) {
+        return;
+    }
+    configMtime_ = configMtime;
+    macrosMtime_ = macrosMtime;
+    const std::string json = loadConfigJson();
+    if (!json.empty()) {
+        reloadConfig(json);
     }
 }
 

@@ -3,6 +3,7 @@ name = "vntype-settings"
 description = "Ứng dụng quản lý và kiểm tra cấu hình VNType."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true
@@ -17,10 +18,10 @@ path = "src/main.rs"
 vntype-config = { workspace = true }
 vntype-core = { workspace = true }
 vntype-settings-core = { workspace = true }
-vntype-win-ipc = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+vntype-win-ipc = { workspace = true }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

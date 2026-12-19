@@ -4,4 +4,5 @@ pub mod capabilities;
 pub mod view_model;
 
 pub use capabilities::PlatformCapabilities;
-pub use view_model::{SettingsViewModel, macros_path_for_config, validate_and_save_json};
+pub use view_model::{SettingsViewModel, validate_and_save_json};
+pub use vntype_config::macros_path_for_config;

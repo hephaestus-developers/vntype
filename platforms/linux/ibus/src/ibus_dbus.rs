@@ -88,16 +88,34 @@ impl IbusText {
 }
 
 enum EngineCmd {
-    ProcessKey { keyval: u32, keycode: u32, state: u32 },
-    FocusIn { app: Option<String> },
+    ProcessKey {
+        keyval: u32,
+        keycode: u32,
+        state: u32,
+    },
+    FocusIn,
     FocusOut,
     Reset,
     Enable,
     Disable,
-    PropertyActivate { name: String, state: u32 },
-    SetSurrounding { text: String, cursor: u32, anchor: u32 },
-    SetContentType { purpose: u32, hints: u32 },
-    SetCapabilities { caps: u32 },
+    PropertyActivate {
+        name: String,
+        state: u32,
+    },
+    SetSurrounding {
+        text: String,
+        cursor: u32,
+        anchor: u32,
+    },
+    SetContentType {
+        purpose: u32,
+        hints: u32,
+    },
+    SetCapabilities {
+        caps: u32,
+    },
+    #[cfg(test)]
+    Panic,
 }
 
 enum EngineReply {
@@ -112,56 +130,137 @@ struct ActorHandle {
 
 type SharedActor = Arc<Mutex<Option<ActorHandle>>>;
 
+/// Thực thi một lệnh trên `svc`; trả về `None` với lệnh không cần phản hồi.
+fn run_command(svc: &mut IbusEngineService, cmd: &EngineCmd) -> Option<EngineReply> {
+    match cmd {
+        EngineCmd::ProcessKey { keyval, keycode, state } => {
+            let handled = svc.process_key_event(*keyval, *keycode, *state);
+            return Some(EngineReply::Key(handled, svc.drain_signals()));
+        }
+        EngineCmd::SetSurrounding { text, cursor, anchor } => {
+            svc.set_surrounding_text(text, *cursor, *anchor);
+            return None;
+        }
+        EngineCmd::FocusIn => svc.focus_in(),
+        EngineCmd::FocusOut => svc.focus_out(),
+        EngineCmd::Reset => svc.reset(),
+        EngineCmd::Enable => svc.emit_register_menu(),
+        EngineCmd::Disable => svc.disable(),
+        EngineCmd::PropertyActivate { name, state } => svc.property_activate(name, *state),
+        EngineCmd::SetContentType { purpose, hints } => svc.set_content_type(*purpose, *hints),
+        EngineCmd::SetCapabilities { caps } => svc.set_capabilities(*caps),
+        #[cfg(test)]
+        EngineCmd::Panic => panic!("lỗi giả lập"),
+    }
+    Some(EngineReply::Signals(svc.drain_signals()))
+}
+
+/// Trạng thái phía daemon đã gửi, dùng để dựng lại engine sau khi nó panic.
+struct EngineWorker {
+    config_path: PathBuf,
+    svc: IbusEngineService,
+    caps: Option<u32>,
+    content_type: Option<(u32, u32)>,
+    /// Chuỗi gạch chân đang hiển thị ở phía ứng dụng.
+    preedit: Option<String>,
+}
+
+impl EngineWorker {
+    fn new(config_path: PathBuf) -> Self {
+        let svc = IbusEngineService::new(config_path.clone());
+        EngineWorker { config_path, svc, caps: None, content_type: None, preedit: None }
+    }
+
+    /// Chạy `cmd`; nếu engine panic thì dựng engine mới thay vì làm mất bộ gõ tới khi chọn lại.
+    fn handle(&mut self, cmd: &EngineCmd) -> Option<EngineReply> {
+        match cmd {
+            EngineCmd::SetCapabilities { caps } => self.caps = Some(*caps),
+            EngineCmd::SetContentType { purpose, hints } => self.content_type = Some((*purpose, *hints)),
+            _ => {}
+        }
+        let svc = &mut self.svc;
+        let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_command(svc, cmd)))
+            .unwrap_or_else(|_| self.recover(cmd));
+        self.track_preedit(cmd, reply.as_ref());
+        reply
+    }
+
+    fn recover(&mut self, cmd: &EngineCmd) -> Option<EngineReply> {
+        eprintln!("vntype-ibus: engine gặp lỗi nội bộ, đang khởi tạo lại");
+        self.svc = IbusEngineService::new(self.config_path.clone());
+        if let Some(caps) = self.caps {
+            self.svc.set_capabilities(caps);
+        }
+        self.svc.focus_in();
+        if let Some((purpose, hints)) = self.content_type {
+            self.svc.set_content_type(purpose, hints);
+        }
+        let _ = self.svc.drain_signals();
+
+        let mut signals = Vec::new();
+        let keep_text = !matches!(
+            cmd,
+            EngineCmd::FocusIn
+                | EngineCmd::FocusOut
+                | EngineCmd::Reset
+                | EngineCmd::Disable
+                | EngineCmd::SetContentType { .. }
+        );
+        if let Some(text) = self.preedit.take() {
+            // Với các lệnh còn lại, daemon tự chốt preedit hoặc ô mới không được nhận chữ cũ.
+            if keep_text {
+                signals.push(IbusSignal::CommitText { text });
+            }
+            signals.push(IbusSignal::HidePreeditText);
+        }
+        match cmd {
+            EngineCmd::SetSurrounding { .. } => None,
+            EngineCmd::ProcessKey { .. } => Some(EngineReply::Key(false, signals)),
+            _ => Some(EngineReply::Signals(signals)),
+        }
+    }
+
+    fn track_preedit(&mut self, cmd: &EngineCmd, reply: Option<&EngineReply>) {
+        if matches!(cmd, EngineCmd::FocusOut) {
+            self.preedit = None;
+        }
+        let Some(EngineReply::Key(_, signals) | EngineReply::Signals(signals)) = reply else { return };
+        for sig in signals {
+            match sig {
+                IbusSignal::UpdatePreeditText { text, visible, .. } => {
+                    self.preedit = visible.then(|| text.clone());
+                }
+                IbusSignal::HidePreeditText => self.preedit = None,
+                _ => {}
+            }
+        }
+    }
+}
+
 fn spawn_engine_actor(config_path: PathBuf) -> SharedActor {
     let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCmd>();
     let (reply_tx, reply_rx) = mpsc::sync_channel::<EngineReply>(1);
     std::thread::spawn(move || {
-        let mut svc = IbusEngineService::new(config_path);
+        let mut worker = EngineWorker::new(config_path);
         while let Ok(cmd) = cmd_rx.recv() {
-            match cmd {
-                EngineCmd::ProcessKey { keyval, keycode, state } => {
-                    let handled = svc.process_key_event(keyval, keycode, state);
-                    let _ = reply_tx.send(EngineReply::Key(handled, svc.drain_signals()));
-                }
-                EngineCmd::FocusIn { app } => {
-                    svc.focus_in(app.as_deref());
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::FocusOut => {
-                    svc.focus_out();
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::Reset => {
-                    svc.reset();
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::Enable => {
-                    svc.emit_register_menu();
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::Disable => {
-                    svc.disable();
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::PropertyActivate { name, state } => {
-                    svc.property_activate(&name, state);
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::SetSurrounding { text, cursor, anchor } => {
-                    svc.set_surrounding_text(&text, cursor, anchor);
-                }
-                EngineCmd::SetContentType { purpose, hints } => {
-                    svc.set_content_type(purpose, hints);
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
-                EngineCmd::SetCapabilities { caps } => {
-                    svc.set_capabilities(caps);
-                    let _ = reply_tx.send(EngineReply::Signals(svc.drain_signals()));
-                }
+            if let Some(reply) = worker.handle(&cmd) {
+                let _ = reply_tx.send(reply);
             }
         }
     });
     Arc::new(Mutex::new(Some(ActorHandle { cmd_tx, reply_rx })))
+}
+
+/// Gửi `cmd` tới engine actor và chờ các tín hiệu phát sinh.
+fn call_signals(actor: &SharedActor, cmd: EngineCmd) -> zbus::fdo::Result<Vec<IbusSignal>> {
+    let guard = actor.lock().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+    let Some(handle) = guard.as_ref() else {
+        return Err(zbus::fdo::Error::Failed("Engine đã bị huỷ".into()));
+    };
+    handle.cmd_tx.send(cmd).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+    match handle.reply_rx.recv().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))? {
+        EngineReply::Signals(signals) | EngineReply::Key(_, signals) => Ok(signals),
+    }
 }
 
 struct DbusEngine {
@@ -217,14 +316,59 @@ impl DbusEngine {
     }
 
     fn call_signals(&self, cmd: EngineCmd) -> zbus::fdo::Result<Vec<IbusSignal>> {
-        let guard = self.actor.lock().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
-        let Some(handle) = guard.as_ref() else {
-            return Err(zbus::fdo::Error::Failed("Engine đã bị huỷ".into()));
-        };
-        handle.cmd_tx.send(cmd).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
-        match handle.reply_rx.recv().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))? {
-            EngineReply::Signals(signals) | EngineReply::Key(_, signals) => Ok(signals),
+        call_signals(&self.actor, cmd)
+    }
+}
+
+const ENGINE_INTERFACE: &str = "org.freedesktop.IBus.Engine";
+
+/// Thay bản `org.freedesktop.DBus.Properties` mặc định của zbus cho đối tượng engine.
+///
+/// Bản mặc định xử lý `Set` trên task riêng, nên phím gửi ngay sau `ContentType` có thể vượt lên trước
+/// và bị bắt trong ô mật khẩu. `spawn = false` giữ đúng thứ tự với `ProcessKeyEvent`.
+struct DbusProperties {
+    actor: SharedActor,
+}
+
+impl DbusProperties {
+    /// Các thuộc tính chỉ đọc của engine, theo giá trị mặc định của libibus.
+    const READABLE: [(&'static str, bool); 2] = [("FocusId", false), ("ActiveSurroundingText", false)];
+}
+
+#[zbus::interface(name = "org.freedesktop.DBus.Properties", spawn = false)]
+impl DbusProperties {
+    fn get(&self, interface_name: &str, property_name: &str) -> zbus::fdo::Result<OwnedVariant> {
+        Self::READABLE
+            .iter()
+            .find(|(name, _)| interface_name == ENGINE_INTERFACE && *name == property_name)
+            .map(|(_, value)| OwnedVariant::from(*value))
+            .ok_or_else(|| zbus::fdo::Error::UnknownProperty(property_name.to_string()))
+    }
+
+    async fn set(
+        &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        interface_name: &str,
+        property_name: &str,
+        value: OwnedVariant,
+    ) -> zbus::fdo::Result<()> {
+        if interface_name != ENGINE_INTERFACE || property_name != "ContentType" {
+            return Err(zbus::fdo::Error::UnknownProperty(property_name.to_string()));
         }
+        let (purpose, hints) = <(u32, u32)>::try_from(value)
+            .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("ContentType không hợp lệ: {e}")))?;
+        let signals = call_signals(&self.actor, EngineCmd::SetContentType { purpose, hints })?;
+        if !signals.is_empty() {
+            emit_signals(&emitter, signals).await?;
+        }
+        Ok(())
+    }
+
+    fn get_all(&self, interface_name: &str) -> HashMap<String, OwnedVariant> {
+        if interface_name != ENGINE_INTERFACE {
+            return HashMap::new();
+        }
+        Self::READABLE.iter().map(|(name, value)| (name.to_string(), OwnedVariant::from(*value))).collect()
     }
 }
 
@@ -252,23 +396,7 @@ impl DbusEngine {
     }
 
     async fn focus_in(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
-        let signals = self.call_signals(EngineCmd::FocusIn { app: None })?;
-        if !signals.is_empty() {
-            emit_signals(&emitter, signals).await?;
-        }
-        if self.supports_surrounding.load(Ordering::Relaxed) {
-            let _ = DbusEngine::require_surrounding_text(&emitter).await;
-        }
-        Ok(())
-    }
-
-    async fn focus_in_id(
-        &self,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-        _object_path: &str,
-        client: &str,
-    ) -> zbus::fdo::Result<()> {
-        let signals = self.call_signals(EngineCmd::FocusIn { app: Some(client.to_string()) })?;
+        let signals = self.call_signals(EngineCmd::FocusIn)?;
         if !signals.is_empty() {
             emit_signals(&emitter, signals).await?;
         }
@@ -284,14 +412,6 @@ impl DbusEngine {
             emit_signals(&emitter, signals).await?;
         }
         Ok(())
-    }
-
-    async fn focus_out_id(
-        &self,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-        _object_path: &str,
-    ) -> zbus::fdo::Result<()> {
-        self.focus_out(emitter).await
     }
 
     async fn reset(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
@@ -363,21 +483,6 @@ impl DbusEngine {
                 anchor: anchor_pos,
             });
         }
-    }
-
-    /// `ContentType` là thuộc tính D-Bus chỉ ghi (`Properties.Set`), không phải phương thức.
-    #[zbus(property)]
-    async fn set_content_type(
-        &self,
-        content_type: (u32, u32),
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> zbus::fdo::Result<()> {
-        let (purpose, hints) = content_type;
-        let signals = self.call_signals(EngineCmd::SetContentType { purpose, hints })?;
-        if !signals.is_empty() {
-            emit_signals(&emitter, signals).await?;
-        }
-        Ok(())
     }
 
     #[zbus(signal)]
@@ -546,11 +651,6 @@ fn build_changed_properties(changed_key: &str, cfg: &Config) -> Vec<Structure<'s
             "Sửa từ trước con trỏ",
             cfg.edit_previous_word,
         )),
-        "vntype.opt.restore_after_space" => Some(prop_toggle(
-            "vntype.opt.restore_after_space",
-            "Khôi phục từ khi xoá Space",
-            cfg.restore_after_space,
-        )),
         "vntype.opt.auto_capitalize" => {
             Some(prop_toggle("vntype.opt.auto_capitalize", "Tự viết hoa đầu câu", cfg.auto_capitalize))
         }
@@ -560,17 +660,9 @@ fn build_changed_properties(changed_key: &str, cfg: &Config) -> Vec<Structure<'s
         "vntype.macro.enabled" => {
             Some(prop_toggle("vntype.macro.enabled", "Bật gõ tắt (Macro)", cfg.macro_enabled))
         }
-        "vntype.macro.undo" => {
-            Some(prop_toggle("vntype.macro.undo", "Backspace hoàn tác gõ tắt", cfg.macro_undo))
-        }
         "vntype.macro.digits" => {
             Some(prop_toggle("vntype.macro.digits", "Cho phép chữ số trong gõ tắt", cfg.macro_digits))
         }
-        "vntype.macro.in_off_mode" => Some(prop_toggle(
-            "vntype.macro.in_off_mode",
-            "Bung gõ tắt khi tắt tiếng Việt",
-            cfg.macro_in_off_mode,
-        )),
         _ => None,
     };
     single.into_iter().collect()
@@ -625,11 +717,6 @@ fn build_ibus_prop_list_variant(cfg: &Config) -> OwnedVariant {
                     "Sửa từ trước con trỏ",
                     cfg.edit_previous_word,
                 ),
-                prop_toggle(
-                    "vntype.opt.restore_after_space",
-                    "Khôi phục từ khi xoá Space",
-                    cfg.restore_after_space,
-                ),
                 prop_separator("vntype.opt.sep2"),
                 prop_toggle("vntype.opt.auto_capitalize", "Tự viết hoa đầu câu", cfg.auto_capitalize),
                 prop_toggle("vntype.opt.smart_caps", "Giữ chữ hoa thông minh", cfg.smart_caps),
@@ -640,13 +727,7 @@ fn build_ibus_prop_list_variant(cfg: &Config) -> OwnedVariant {
             "Gõ tắt (Macro)",
             vec![
                 prop_toggle("vntype.macro.enabled", "Bật gõ tắt (Macro)", cfg.macro_enabled),
-                prop_toggle("vntype.macro.undo", "Backspace hoàn tác gõ tắt", cfg.macro_undo),
                 prop_toggle("vntype.macro.digits", "Cho phép chữ số trong gõ tắt", cfg.macro_digits),
-                prop_toggle(
-                    "vntype.macro.in_off_mode",
-                    "Bung gõ tắt khi tắt tiếng Việt",
-                    cfg.macro_in_off_mode,
-                ),
                 prop_separator("vntype.macro.sep"),
                 prop_normal("vntype.macro.edit", "Chỉnh sửa bảng gõ tắt (macros.txt)..."),
             ],
@@ -751,6 +832,14 @@ impl DbusFactory {
         let server = conn.object_server();
         server.at(&path, engine).await.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
         server
+            .remove::<zbus::fdo::Properties, _>(&path)
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        server
+            .at(&path, DbusProperties { actor: actor.clone() })
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        server
             .at(&path, DbusService { actor, path: path.clone() })
             .await
             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
@@ -849,5 +938,37 @@ mod tests {
         assert_eq!(s.fields()[0].downcast_ref::<&str>().ok(), Some("IBusPropList"));
         assert_eq!(build_changed_properties("vntype.opt.w_as_u", &Config::default()).len(), 1);
         assert_eq!(build_changed_properties("vntype.charset.tcvn3", &Config::default()).len(), 17);
+    }
+
+    fn press(worker: &mut EngineWorker, ch: u8) -> (bool, Vec<IbusSignal>) {
+        match worker.handle(&EngineCmd::ProcessKey { keyval: ch as u32, keycode: 30, state: 0 }) {
+            Some(EngineReply::Key(handled, signals)) => (handled, signals),
+            _ => panic!("thiếu phản hồi phím"),
+        }
+    }
+
+    #[test]
+    fn engine_panic_keeps_typed_text_and_recovers() {
+        let mut worker = EngineWorker::new(PathBuf::from("/nonexistent/config.json"));
+        worker.handle(&EngineCmd::SetCapabilities { caps: 1 });
+        for ch in b"tieengs" {
+            press(&mut worker, *ch);
+        }
+        let Some(EngineReply::Signals(signals)) = worker.handle(&EngineCmd::Panic) else {
+            panic!("thiếu phản hồi sau lỗi");
+        };
+        assert_eq!(
+            signals,
+            vec![IbusSignal::CommitText { text: "tiếng".into() }, IbusSignal::HidePreeditText]
+        );
+        assert!(!worker.svc.supports_surrounding(), "phải giữ khả năng của client");
+        for ch in b"vieetj" {
+            assert!(press(&mut worker, *ch).0);
+        }
+        assert!(press(&mut worker, b' ').1.contains(&IbusSignal::CommitText { text: "việt ".into() }));
+
+        worker.handle(&EngineCmd::SetContentType { purpose: 8, hints: 0 });
+        worker.handle(&EngineCmd::Panic);
+        assert!(!press(&mut worker, b'a').0, "ô mật khẩu phải được giữ sau khi phục hồi");
     }
 }

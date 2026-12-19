@@ -161,15 +161,12 @@ pub mod win_gui {
         const ID_CHK_BEEP_SWITCH: i32 = 214;
 
         const ID_CHK_MACRO_ENABLED: i32 = 301;
-        const ID_CHK_MACRO_UNDO: i32 = 302;
         const ID_CHK_MACRO_DIGITS: i32 = 303;
-        const ID_CHK_MACRO_OFF: i32 = 304;
         const ID_BTN_OPEN_MACROS: i32 = 305;
 
         const ID_CHK_AUTOSTART: i32 = 401;
         const ID_BTN_TOGGLE_MODE: i32 = 402;
         const ID_CHK_SHOW_ON_START: i32 = 404;
-        const ID_CHK_PER_APP_MODE: i32 = 405;
         const ID_CHK_VIET_UI: i32 = 406;
 
         const ID_BTN_INFO: i32 = 501;
@@ -200,13 +197,10 @@ pub mod win_gui {
             chk_auto_cap: HWND,
             chk_smart_caps: HWND,
             chk_macro_enabled: HWND,
-            chk_macro_undo: HWND,
             chk_macro_digits: HWND,
-            chk_macro_off: HWND,
             lbl_macro_count: HWND,
             chk_show_on_start: HWND,
             chk_autostart: HWND,
-            chk_per_app_mode: HWND,
             chk_viet_ui: HWND,
             btn_toggle_mode: HWND,
             lbl_ipc_status: HWND,
@@ -478,15 +472,12 @@ pub mod win_gui {
                 set_checked(c.chk_smart_caps, d.smart_caps);
 
                 set_checked(c.chk_macro_enabled, d.macro_enabled);
-                set_checked(c.chk_macro_undo, d.macro_undo);
                 set_checked(c.chk_macro_digits, d.macro_digits);
-                set_checked(c.chk_macro_off, d.macro_in_off_mode);
 
                 set_checked(c.chk_show_on_start, d.show_dialog_on_startup);
                 if state.caps.supports_autostart && !c.chk_autostart.is_null() {
                     set_checked(c.chk_autostart, is_autostart_enabled());
                 }
-                set_checked(c.chk_per_app_mode, d.per_app_mode);
                 set_checked(c.chk_viet_ui, d.vietnamese_interface);
 
                 apply_interface_language(state);
@@ -573,12 +564,9 @@ pub mod win_gui {
                 state.vm.draft.smart_caps = is_checked(c.chk_smart_caps);
 
                 state.vm.draft.macro_enabled = is_checked(c.chk_macro_enabled);
-                state.vm.draft.macro_undo = is_checked(c.chk_macro_undo);
                 state.vm.draft.macro_digits = is_checked(c.chk_macro_digits);
-                state.vm.draft.macro_in_off_mode = is_checked(c.chk_macro_off);
 
                 state.vm.draft.show_dialog_on_startup = is_checked(c.chk_show_on_start);
-                state.vm.draft.per_app_mode = is_checked(c.chk_per_app_mode);
                 state.vm.draft.vietnamese_interface = is_checked(c.chk_viet_ui);
 
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
@@ -1024,23 +1012,6 @@ pub mod win_gui {
                     "Cho phép gõ tắt",
                     "Enable macros",
                 );
-                let chk_macro_undo = i18n(
-                    create_ctrl(
-                        hwnd,
-                        "BUTTON",
-                        "Backspace hoàn tác gõ tắt",
-                        (BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
-                        0,
-                        24,
-                        380,
-                        250,
-                        22,
-                        ID_CHK_MACRO_UNDO,
-                        f,
-                    ),
-                    "Backspace hoàn tác gõ tắt",
-                    "Backspace undoes macro",
-                );
                 let chk_macro_digits = i18n(
                     create_ctrl(
                         hwnd,
@@ -1049,7 +1020,7 @@ pub mod win_gui {
                         (BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
                         0,
                         24,
-                        404,
+                        380,
                         250,
                         22,
                         ID_CHK_MACRO_DIGITS,
@@ -1057,23 +1028,6 @@ pub mod win_gui {
                     ),
                     "Cho phép chữ số trong gõ tắt",
                     "Allow digits in macros",
-                );
-                let chk_macro_off = i18n(
-                    create_ctrl(
-                        hwnd,
-                        "BUTTON",
-                        "Bung gõ tắt khi tắt tiếng Việt",
-                        (BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
-                        0,
-                        24,
-                        428,
-                        250,
-                        22,
-                        ID_CHK_MACRO_OFF,
-                        f,
-                    ),
-                    "Bung gõ tắt khi tắt tiếng Việt",
-                    "Expand macros in English mode",
                 );
                 i18n(
                     create_ctrl(
@@ -1083,7 +1037,7 @@ pub mod win_gui {
                         (BS_PUSHBUTTON as u32) | WS_TABSTOP,
                         0,
                         24,
-                        458,
+                        410,
                         172,
                         26,
                         ID_BTN_OPEN_MACROS,
@@ -1093,13 +1047,13 @@ pub mod win_gui {
                     "Macro table (macros.txt)...",
                 );
                 let lbl_macro_count =
-                    create_ctrl(hwnd, "STATIC", "(0 quy tắc)", 0, 0, 202, 463, 76, 18, 0, f);
+                    create_ctrl(hwnd, "STATIC", "(0 quy tắc)", 0, 0, 202, 415, 76, 18, 0, f);
 
                 i18n(
                     create_ctrl(
                         hwnd,
                         "BUTTON",
-                        "Hệ thống && Ứng dụng",
+                        "Hệ thống",
                         BS_GROUPBOX as u32,
                         0,
                         298,
@@ -1109,8 +1063,8 @@ pub mod win_gui {
                         0,
                         f,
                     ),
-                    "Hệ thống && Ứng dụng",
-                    "System && Apps",
+                    "Hệ thống",
+                    "System",
                 );
                 let chk_show_on_start = i18n(
                     create_ctrl(
@@ -1146,23 +1100,6 @@ pub mod win_gui {
                     "Khởi động cùng Windows",
                     "Start with Windows",
                 );
-                let chk_per_app_mode = i18n(
-                    create_ctrl(
-                        hwnd,
-                        "BUTTON",
-                        "Bật/Tắt theo từng ứng dụng",
-                        (BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
-                        0,
-                        310,
-                        404,
-                        252,
-                        22,
-                        ID_CHK_PER_APP_MODE,
-                        f,
-                    ),
-                    "Bật/Tắt theo từng ứng dụng",
-                    "Switch mode per application",
-                );
                 let chk_viet_ui = create_ctrl(
                     hwnd,
                     "BUTTON",
@@ -1170,7 +1107,7 @@ pub mod win_gui {
                     (BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
                     0,
                     310,
-                    428,
+                    404,
                     252,
                     22,
                     ID_CHK_VIET_UI,
@@ -1183,14 +1120,14 @@ pub mod win_gui {
                     (BS_PUSHBUTTON as u32) | WS_TABSTOP,
                     0,
                     310,
-                    458,
+                    434,
                     150,
                     26,
                     ID_BTN_TOGGLE_MODE,
                     f,
                 );
                 let lbl_ipc_status =
-                    create_ctrl(hwnd, "STATIC", "Hook: Portable", 0, 0, 466, 463, 98, 18, 0, f);
+                    create_ctrl(hwnd, "STATIC", "Hook: Portable", 0, 0, 466, 439, 98, 18, 0, f);
 
                 // 4. Thanh nút dưới cùng
                 i18n(
@@ -1303,13 +1240,10 @@ pub mod win_gui {
                     chk_auto_cap,
                     chk_smart_caps,
                     chk_macro_enabled,
-                    chk_macro_undo,
                     chk_macro_digits,
-                    chk_macro_off,
                     lbl_macro_count,
                     chk_show_on_start,
                     chk_autostart,
-                    chk_per_app_mode,
                     chk_viet_ui,
                     btn_toggle_mode,
                     lbl_ipc_status,

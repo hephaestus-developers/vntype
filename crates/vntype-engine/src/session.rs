@@ -9,8 +9,8 @@ use unicode_normalization::char::canonical_combining_class;
 use vntype_core::{Composer, InputMethodSpec, MAX_RAW, TELEX, TransformOptions, diff, rebuild};
 use vntype_syllable::upper;
 
-use crate::macro_table::{expand_single_macro, match_phrase_macro};
-use crate::ports::{AppProfile, Config, OutputMode, Ports, UnicodeForm, normalize_app_id, resolve_profile};
+use crate::macro_table::expand_single_macro;
+use crate::ports::{Config, OutputMode, Ports, UnicodeForm};
 
 /// Sự kiện phím đã chuẩn hoá trong bộ gõ.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -190,15 +190,6 @@ pub enum Action {
     },
 }
 
-#[derive(Debug, Clone)]
-struct LastWord {
-    raw: Vec<char>,
-    word: String,
-    literal: bool,
-    escaped: bool,
-    sep: char,
-}
-
 fn is_sentence_end(c: char) -> bool {
     matches!(c, '.' | '!' | '?' | '…')
 }
@@ -223,7 +214,6 @@ pub struct ImeSession {
     ports: Ports,
     mode: OutputMode,
     config: Config,
-    profile: AppProfile,
     raw: Vec<char>,
     word: String,
     literal: bool,
@@ -232,10 +222,8 @@ pub struct ImeSession {
     pending_end: bool,
     enabled: bool,
     field: FieldKind,
-    last: Option<LastWord>,
-    last_macro: Option<(String, String)>,
-    history: String,
-    off_raw: Vec<char>,
+    /// Từ kế tiếp nối liền dấu phân đoạn (`.`, `/`, ...) trong thanh địa chỉ, nên giữ nguyên phím thô.
+    url_segment: bool,
     composer: Option<Composer>,
     adopted: Option<(String, usize)>,
     adopt_allowed: bool,
@@ -249,7 +237,6 @@ impl ImeSession {
             ports,
             mode,
             config,
-            profile: AppProfile::default(),
             raw: Vec::new(),
             word: String::new(),
             literal: false,
@@ -258,16 +245,12 @@ impl ImeSession {
             pending_end: false,
             enabled: true,
             field: FieldKind::Text,
-            last: None,
-            last_macro: None,
-            history: String::new(),
-            off_raw: Vec::new(),
+            url_segment: false,
             composer: None,
             adopted: None,
             adopt_allowed: true,
         };
-        let app = s.ports.app.current_app();
-        s.focus_changed(app.as_deref());
+        s.focus_changed();
         s
     }
 
@@ -279,11 +262,6 @@ impl ImeSession {
     /// Trả về tham chiếu tới cấu hình đang áp dụng.
     pub fn config(&self) -> &Config {
         &self.config
-    }
-
-    /// Trả về tham chiếu tới hồ sơ của ứng dụng hiện hành.
-    pub fn profile(&self) -> &AppProfile {
-        &self.profile
     }
 
     /// Kiểm tra xem chế độ gõ tiếng Việt có đang bật hay không.
@@ -322,8 +300,7 @@ impl ImeSession {
     }
 
     fn im(&self) -> &'static InputMethodSpec {
-        let name = self.profile.input_method.as_deref().unwrap_or(&self.config.input_method);
-        InputMethodSpec::by_name(name).unwrap_or(&TELEX)
+        InputMethodSpec::by_name(&self.config.input_method).unwrap_or(&TELEX)
     }
 
     fn url_safe(&self) -> bool {
@@ -331,19 +308,15 @@ impl ImeSession {
     }
 
     fn macro_on(&self) -> bool {
-        self.config.macro_enabled && !self.url_safe() && !self.literal
-    }
-
-    fn starts_url_segment(&self) -> bool {
-        matches!(self.history.chars().last(), Some('.' | '@' | '/' | ':' | '\\' | '-' | '_'))
+        self.config.macro_enabled && !self.url_safe()
     }
 
     fn opt(&self) -> TransformOptions {
         let c = &self.config;
         let url_safe = self.url_safe();
         TransformOptions {
-            tone_style: self.profile.tone_style.unwrap_or(c.tone_style),
-            spell_check: self.profile.spell_check.unwrap_or(c.spell_check),
+            tone_style: c.tone_style,
+            spell_check: c.spell_check,
             free_typing: c.free_typing,
             auto_restore_keys: c.auto_restore_keys,
             w_as_u: c.w_as_u && !url_safe,
@@ -354,8 +327,7 @@ impl ImeSession {
     }
 
     fn out(&self, s: &str) -> String {
-        let charset = self.profile.charset.as_deref().unwrap_or(&self.config.charset);
-        let key = vntype_core::normalize_charset(charset);
+        let key = vntype_core::normalize_charset(&self.config.charset);
         if key == "unicode" {
             match self.config.unicode_form {
                 UnicodeForm::Nfc => s.nfc().collect(),
@@ -418,8 +390,8 @@ impl ImeSession {
     }
 
     fn is_nfc_unicode(&self) -> bool {
-        let charset = self.profile.charset.as_deref().unwrap_or(&self.config.charset);
-        vntype_core::normalize_charset(charset) == "unicode" && self.config.unicode_form == UnicodeForm::Nfc
+        vntype_core::normalize_charset(&self.config.charset) == "unicode"
+            && self.config.unicode_form == UnicodeForm::Nfc
     }
 
     /// Xoá sạch trạng thái của từ đang gõ mà không phát sinh [`Action`].
@@ -469,31 +441,22 @@ impl ImeSession {
     /// Nạp lại cấu hình từ cổng [`crate::ports::ConfigStore`] sau khi đã chốt từ đang gõ.
     pub fn reload_config(&mut self) -> Action {
         let act = self.flush();
+        let was_default = self.config.default_vietnamese;
         self.config = self.ports.config.load();
+        if self.config.default_vietnamese != was_default {
+            self.enabled = self.config.default_vietnamese;
+        }
         self.composer = None;
-        self.last_macro = None;
         act
     }
 
-    /// Cập nhật ngữ cảnh khi người dùng chuyển sang ứng dụng khác (`app_id`).
-    pub fn focus_changed(&mut self, app_id: Option<&str>) -> Action {
+    /// Cập nhật ngữ cảnh khi ô nhập hoặc ứng dụng nhận tiêu điểm thay đổi.
+    pub fn focus_changed(&mut self) -> Action {
         let act = self.flush();
         self.field = FieldKind::Text;
         self.cap_next = false;
         self.pending_end = false;
-        self.profile = resolve_profile(&self.config, app_id);
-        let key = normalize_app_id(app_id);
-        let c = &self.config;
-        let excluded = |a: &String| normalize_app_id(Some(a)) == key;
-        self.enabled = if !key.is_empty() && c.excluded_apps.iter().any(excluded) {
-            false
-        } else if !c.per_app_mode {
-            c.default_vietnamese
-        } else if let (Some(v), false) = (self.profile.vietnamese, c.app_modes.contains_key(&key)) {
-            v
-        } else {
-            c.app_modes.get(&key).copied().unwrap_or(c.default_vietnamese)
-        };
+        self.enabled = self.config.default_vietnamese;
         act
     }
 
@@ -512,20 +475,12 @@ impl ImeSession {
         self.flush()
     }
 
-    /// Đảo trạng thái bật/tắt gõ tiếng Việt và lưu lại theo ứng dụng hiện hành.
+    /// Đảo trạng thái bật/tắt gõ tiếng Việt và lưu lại.
     pub fn toggle_vietnamese(&mut self) -> Action {
         let act = self.flush();
         self.enabled = !self.enabled;
-        if self.config.per_app_mode {
-            let app = normalize_app_id(self.ports.app.current_app().as_deref());
-            if !app.is_empty() {
-                self.config.app_modes.insert(app, self.enabled);
-                self.ports.config.save(&self.config);
-            }
-        } else {
-            self.config.default_vietnamese = self.enabled;
-            self.ports.config.save(&self.config);
-        }
+        self.config.default_vietnamese = self.enabled;
+        self.ports.config.save(&self.config);
         act
     }
 
@@ -533,10 +488,7 @@ impl ImeSession {
         let text = self.display();
         let adopted = self.adopted.is_some();
         self.reset();
-        self.last = None;
-        self.last_macro = None;
-        self.history.clear();
-        self.off_raw.clear();
+        self.url_segment = false;
         if self.mode == OutputMode::Preedit && !text.is_empty() && !adopted {
             return Action::Commit { text, pass_key: false };
         }
@@ -549,18 +501,14 @@ impl ImeSession {
             return Action::PassThrough;
         }
         if !self.enabled {
-            return self.off_mode_key(ev);
+            return Action::PassThrough;
         }
         if ev.key == Key::Modifier {
             return Action::PassThrough;
         }
-        if ev.key != Key::Backspace {
-            self.last_macro = None;
-        }
         if ev.ctrl || ev.alt || ev.meta || ev.key.is_nav() {
             self.cap_next = false;
             self.pending_end = false;
-            self.last = None;
             self.adopt_allowed = false;
             return self.boundary_passthrough();
         }
@@ -572,6 +520,7 @@ impl ImeSession {
                 self.cap_next = self.config.auto_capitalize;
                 self.pending_end = false;
                 self.adopt_allowed = false;
+                self.url_segment = false;
                 act
             }
             Key::Char(c) if self.is_word_char(c) => self.letter(c),
@@ -583,48 +532,9 @@ impl ImeSession {
         }
     }
 
-    fn off_mode_key(&mut self, ev: &KeyEvent) -> Action {
-        if ev.key == Key::Modifier || ev.ctrl || ev.alt || ev.meta || ev.key.is_nav() {
-            self.off_raw.clear();
-            self.last_macro = None;
-            return Action::PassThrough;
-        }
-        let macro_on = self.macro_on() && self.config.macro_in_off_mode;
-        if macro_on
-            && let Key::Char(ch) = ev.key
-            && (ch.is_alphabetic() || ch.is_ascii_digit())
-        {
-            if self.off_raw.len() < MAX_RAW {
-                self.off_raw.push(ch);
-            }
-            return Action::PassThrough;
-        }
-        if macro_on && !self.off_raw.is_empty() {
-            let raw: String = self.off_raw.iter().collect();
-            let mac = expand_single_macro(&self.config.macros, &raw, &raw);
-            self.off_raw.clear();
-            if let Some(m) = mac {
-                let sep = if let Key::Char(ch) = ev.key { Some(ch) } else { None };
-                if self.mode == OutputMode::Replace {
-                    self.history.push_str(&m);
-                    if let Some(s) = sep {
-                        self.history.push(s);
-                    }
-                    let key_len = raw.chars().count();
-                    return Action::Replace {
-                        delete_before: key_len,
-                        insert: m,
-                        pass_key: sep.is_some() || ev.key == Key::Enter,
-                    };
-                }
-            }
-        }
-        self.off_raw.clear();
-        Action::PassThrough
-    }
-
     fn separator(&mut self, ch: char) -> Action {
         let act = self.word_end(Some(ch));
+        self.url_segment = self.url_safe() && matches!(ch, '.' | '@' | '/' | ':' | '\\' | '-' | '_');
         if is_sentence_end(ch) {
             self.pending_end = true;
         } else if is_sentence_closer(ch) {
@@ -692,7 +602,7 @@ impl ImeSession {
             self.pending_end = false;
             self.adopt_previous_word();
             self.adopt_allowed = true;
-            self.literal = self.raw.is_empty() && self.starts_url_segment();
+            self.literal = self.raw.is_empty() && self.url_segment;
         }
         self.raw.push(ch);
         let n = self.raw.len();
@@ -709,11 +619,7 @@ impl ImeSession {
     }
 
     fn adopt_previous_word(&mut self) {
-        let mut allowed = self.config.edit_previous_word;
-        if let Some(p) = self.profile.edit_previous_word {
-            allowed = allowed && p;
-        }
-        if !allowed || !self.adopt_allowed || !self.can_edit_committed() {
+        if !self.config.edit_previous_word || !self.adopt_allowed || !self.can_edit_committed() {
             return;
         }
         let before = match self.ports.surrounding.before_cursor(MAX_RAW + 1) {
@@ -750,37 +656,7 @@ impl ImeSession {
     fn backspace(&mut self) -> Action {
         if self.raw.is_empty() {
             self.adopt_allowed = true;
-            self.history.clear();
-            self.off_raw.clear();
-            if self.config.macro_undo
-                && self.mode == OutputMode::Replace
-                && let Some((inserted, restored)) = self.last_macro.take()
-            {
-                let n = inserted.chars().count();
-                if let Some(before) = self.ports.surrounding.before_cursor(n)
-                    && self.out(&before) == inserted
-                {
-                    return Action::Replace { delete_before: n, insert: restored, pass_key: false };
-                }
-            }
-            let restore_after_space =
-                self.profile.restore_after_space.unwrap_or(self.config.restore_after_space);
-            if let Some(last) = self.last.take()
-                && restore_after_space
-                && last.sep.len_utf8() > 0
-                // Preedit: từ đã nằm trong app, chỉ sửa được khi app cung cấp surrounding text
-                && self.can_edit_committed()
-            {
-                self.raw = last.raw;
-                self.word = last.word;
-                self.literal = last.literal;
-                self.escaped = last.escaped;
-                self.adopted = if self.mode == OutputMode::Preedit {
-                    Some((self.word.clone(), self.raw.len()))
-                } else {
-                    None
-                };
-            }
+            self.url_segment = false;
             return Action::PassThrough;
         }
         let mut t: Vec<char> = self.word.chars().collect();
@@ -813,7 +689,6 @@ impl ImeSession {
         }
         if self.field == FieldKind::Terminal {
             // Chương trình như Vim cần nhận Escape: chốt chữ đang thấy rồi chuyển phím tiếp.
-            self.last = None;
             self.adopt_allowed = false;
             return self.boundary_passthrough();
         }
@@ -822,36 +697,11 @@ impl ImeSession {
     }
 
     fn word_end(&mut self, sep: Option<char>) -> Action {
-        self.last_macro = None;
         if self.raw.is_empty() {
-            self.last = None;
-            if let Some(s) = sep {
-                self.history.push(s);
-                if self.history.len() > 512 {
-                    self.history = tail_chars_slice(&self.history, 256).to_string();
-                }
-            }
             return Action::PassThrough;
         }
         let mut fin = self.compute(true);
         let raw_s: String = self.raw.iter().collect();
-        if self.macro_on() && self.mode == OutputMode::Replace {
-            let phrase = format!("{}{}", self.history, fin);
-            if let Some((key, expansion, prefix)) =
-                match_phrase_macro(&self.config.macros, &phrase, self.word.chars().count())
-            {
-                let sep_s = sep.map(|c| c.to_string()).unwrap_or_default();
-                let inserted = format!("{expansion}{sep_s}");
-                self.last_macro = sep.map(|_| (inserted.clone(), format!("{key}{sep_s}")));
-                self.history = format!("{prefix}{inserted}");
-                self.reset();
-                return Action::Replace {
-                    delete_before: key.chars().count(),
-                    insert: expansion,
-                    pass_key: sep.is_some(),
-                };
-            }
-        }
         let mac = if self.macro_on() {
             expand_single_macro(&self.config.macros, &self.word, &self.word)
                 .or_else(|| expand_single_macro(&self.config.macros, &raw_s, &raw_s))
@@ -859,15 +709,6 @@ impl ImeSession {
             None
         };
         if let Some(m) = mac {
-            if let Some(s) = sep
-                && self.config.macro_undo
-            {
-                let mut inserted = self.out(&m);
-                inserted.push(s);
-                let mut restored = raw_s.clone();
-                restored.push(s);
-                self.last_macro = Some((inserted, restored));
-            }
             fin = m;
         }
         self.finish(fin, sep, true)
@@ -876,23 +717,6 @@ impl ImeSession {
     fn finish(&mut self, fin: String, sep: Option<char>, pass_key: bool) -> Action {
         let old_out = self.display();
         let final_out = self.out(&fin);
-        self.last = match sep {
-            Some(s) if fin == self.word => Some(LastWord {
-                raw: self.raw.clone(),
-                word: self.word.clone(),
-                literal: self.literal,
-                escaped: self.escaped,
-                sep: s,
-            }),
-            _ => None,
-        };
-        if let Some(s) = sep {
-            self.history.push_str(&final_out);
-            self.history.push(s);
-            if self.history.len() > 512 {
-                self.history = tail_chars_slice(&self.history, 256).to_string();
-            }
-        }
         let adopted = self.adopted.is_some();
         self.reset();
         if self.mode == OutputMode::Preedit {
@@ -928,6 +752,7 @@ impl ImeSession {
         let text = self.display();
         let adopted = self.adopted.is_some();
         self.reset();
+        self.url_segment = false;
         if self.mode == OutputMode::Preedit && !text.is_empty() && !adopted {
             return Action::Commit { text, pass_key: true };
         }
@@ -939,7 +764,7 @@ impl ImeSession {
 mod tests {
     use super::*;
     use crate::dictionary::shared_dictionary;
-    use crate::ports::{MemoryConfigStore, SharedConfigStore, StaticAppContext, SurroundingText};
+    use crate::ports::{MemoryConfigStore, SharedConfigStore, SurroundingText};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -952,12 +777,11 @@ mod tests {
         }
     }
 
-    fn make_session(cfg: Config, mode: OutputMode, app: Option<&str>) -> (ImeSession, Rc<RefCell<String>>) {
+    fn make_session(cfg: Config, mode: OutputMode) -> (ImeSession, Rc<RefCell<String>>) {
         let store = SharedConfigStore(Rc::new(MemoryConfigStore::new(cfg)));
         let surr_buf = Rc::new(RefCell::new(String::new()));
         let ports = Ports {
             config: Box::new(store),
-            app: Box::new(StaticAppContext(app.map(str::to_string))),
             surrounding: Box::new(MockSurrounding(surr_buf.clone())),
             dictionary: Box::new(shared_dictionary()),
         };
@@ -970,7 +794,7 @@ mod tests {
 
     #[test]
     fn preedit_typing_commit_and_escape() {
-        let (mut s, _) = make_session(Config::default(), OutputMode::Preedit, None);
+        let (mut s, _) = make_session(Config::default(), OutputMode::Preedit);
         let acts = type_str(&mut s, "tieengs");
         assert_eq!(acts.last(), Some(&Action::Preedit { text: "tiếng".into(), cursor: 5 }));
 
@@ -984,7 +808,7 @@ mod tests {
 
     #[test]
     fn replace_mode_typing_and_backspace() {
-        let (mut s, _) = make_session(Config::default(), OutputMode::Replace, None);
+        let (mut s, _) = make_session(Config::default(), OutputMode::Replace);
         let acts = type_str(&mut s, "tieengs");
         assert_eq!(
             acts.last(),
@@ -996,7 +820,7 @@ mod tests {
 
     #[test]
     fn adopt_previous_word_and_edit_tone() {
-        let (mut s, surr) = make_session(Config::default(), OutputMode::Replace, None);
+        let (mut s, surr) = make_session(Config::default(), OutputMode::Replace);
         *surr.borrow_mut() = "xin tiêng".into();
         let act = s.process_key(&KeyEvent::ch('s'));
         assert!(s.is_adopted());
@@ -1004,73 +828,174 @@ mod tests {
     }
 
     #[test]
-    fn focus_excluded_and_toggle_persistence() {
-        let mut cfg = Config::default();
-        cfg.excluded_apps.push("kitty".into());
-        let (mut s, _) = make_session(cfg, OutputMode::Preedit, Some("net.kovidgoyal.kitty"));
-        assert!(!s.is_enabled());
-
-        s.focus_changed(Some("chrome"));
+    fn toggle_persists_across_focus_changes() {
+        let (mut s, _) = make_session(Config::default(), OutputMode::Preedit);
         assert!(s.is_enabled());
         s.toggle_vietnamese();
+        s.focus_changed();
         assert!(!s.is_enabled());
-        // `toggle_vietnamese` lưu theo `ports.app.current_app()` (đang là `kitty`)
-        assert_eq!(s.config().app_modes.get("kitty"), Some(&false));
+        assert!(!s.config().default_vietnamese);
+        s.toggle_vietnamese();
+        s.focus_changed();
+        assert!(s.is_enabled());
     }
 
     #[test]
     fn field_kind_password_and_url() {
-        let (mut s, _) = make_session(Config::default(), OutputMode::Preedit, None);
+        let (mut s, _) = make_session(Config::default(), OutputMode::Preedit);
         s.set_field_kind(FieldKind::Password);
         assert_eq!(s.process_key(&KeyEvent::ch('a')), Action::PassThrough);
 
         let mut cfg = Config { w_as_u: true, ..Config::default() };
         cfg.macros.insert("ko".into(), "không".into());
-        let (mut s_url, _) = make_session(cfg, OutputMode::Preedit, None);
+        let (mut s_url, _) = make_session(cfg, OutputMode::Preedit);
         s_url.set_field_kind(FieldKind::Url);
         assert_eq!(s_url.process_key(&KeyEvent::ch('w')), Action::Preedit { text: "w".into(), cursor: 1 });
 
-        s_url.focus_changed(None);
+        s_url.focus_changed();
         assert_eq!(s_url.field_kind(), FieldKind::Text);
         assert_eq!(s_url.process_key(&KeyEvent::ch('w')), Action::Preedit { text: "ư".into(), cursor: 1 });
     }
 
+    fn typed(cfg: Config, kind: FieldKind, keys: &str) -> String {
+        let (mut s, _) = make_session(cfg, OutputMode::Preedit);
+        s.set_field_kind(kind);
+        let mut out = String::new();
+        for c in keys.chars() {
+            let ev = match c {
+                '\n' => KeyEvent::new(Key::Enter),
+                '<' => KeyEvent::new(Key::Home),
+                c => KeyEvent::ch(c),
+            };
+            match s.process_key(&ev) {
+                Action::Commit { text, pass_key } => {
+                    out.push_str(&text);
+                    if pass_key {
+                        out.push(c);
+                    }
+                }
+                Action::PassThrough => out.push(c),
+                _ => {}
+            }
+        }
+        out
+    }
+
     #[test]
-    fn macro_expand_and_off_mode() {
-        let mut cfg = Config { macro_in_off_mode: true, default_vietnamese: false, ..Config::default() };
-        cfg.macros.insert("ko".into(), "không".into());
-        let (mut s, _) = make_session(cfg, OutputMode::Replace, None);
+    fn word_after_punctuation_gets_diacritics() {
+        for (keys, want) in [
+            ("chaof.\nddaay ", "chào.\nđây "),
+            ("xin.<ddaay ", "xin.<đây "),
+            ("anh/chij ", "anh/chị "),
+            ("Haf-Nooij ", "Hà-Nội "),
+        ] {
+            assert_eq!(typed(Config::default(), FieldKind::Text, keys), want);
+        }
+    }
+
+    #[test]
+    fn url_field_keeps_raw_segments() {
+        for (keys, want) in [
+            ("web.test/as ", "web.test/as "),
+            ("chaof ddaay ", "chào đây "),
+            ("a.\nddaay ", "a.\nđây "),
+            ("a.<ddaay ", "a.<đây "),
+        ] {
+            assert_eq!(typed(Config::default(), FieldKind::Url, keys), want);
+        }
+    }
+
+    #[test]
+    fn macro_expands_restored_word_but_not_when_disabled() {
+        let mut cfg = Config::default();
+        cfg.macros.insert("text".into(), "văn bản".into());
+        assert_eq!(typed(cfg.clone(), FieldKind::Text, "text "), "văn bản ");
+        cfg.default_vietnamese = false;
+        assert_eq!(typed(cfg, FieldKind::Text, "text "), "text ");
+    }
+
+    #[test]
+    fn reload_applies_changed_default_vietnamese() {
+        let store = Rc::new(MemoryConfigStore::new(Config::default()));
+        let ports = Ports {
+            config: Box::new(SharedConfigStore(store.clone())),
+            surrounding: Box::new(MockSurrounding(Rc::default())),
+            dictionary: Box::new(shared_dictionary()),
+        };
+        let mut s = ImeSession::new(ports, OutputMode::Preedit);
+        crate::ports::ConfigStore::save(
+            &*store,
+            &Config { default_vietnamese: false, ..Config::default() },
+        );
+        s.reload_config();
         assert!(!s.is_enabled());
-        type_str(&mut s, "ko");
-        let act = s.process_key(&KeyEvent::ch(' '));
-        assert_eq!(act, Action::Replace { delete_before: 2, insert: "không".into(), pass_key: true });
     }
 
     #[test]
     fn escaped_word_backspaces_cleanly() {
         for mode in [OutputMode::Preedit, OutputMode::Replace] {
-            for restore in [true, false] {
-                let (mut s, surr) = make_session(Config::default(), mode, None);
-                type_str(&mut s, "exxit");
-                assert_eq!(s.display(), "exit");
-                if restore {
-                    s.process_key(&KeyEvent::ch(' '));
-                    *surr.borrow_mut() = "exit ".into();
+            let (mut s, _) = make_session(Config::default(), mode);
+            type_str(&mut s, "exxit");
+            for want in ["exit", "exi", "ex", "e", ""] {
+                assert_eq!(s.display(), want, "{mode:?}");
+                s.process_key(&KeyEvent::new(Key::Backspace));
+            }
+        }
+    }
+
+    #[test]
+    fn backspace_removes_one_rendered_char() {
+        for (keys, want) in [
+            ("tieengs", ["tiến", "tiế", "ti", "t"].as_slice()),
+            ("dduwowngf", ["đườn", "đườ", "đư", "đ", ""].as_slice()),
+            ("as", [""].as_slice()),
+            ("dd", [""].as_slice()),
+        ] {
+            let (mut s, _) = make_session(Config::default(), OutputMode::Preedit);
+            type_str(&mut s, keys);
+            for w in want {
+                s.process_key(&KeyEvent::new(Key::Backspace));
+                assert_eq!(s.display(), *w, "{keys}");
+            }
+        }
+    }
+
+    #[test]
+    fn backspace_after_word_end_only_deletes() {
+        let mut cfg = Config::default();
+        cfg.macros.insert("ko".into(), "không".into());
+        for mode in [OutputMode::Preedit, OutputMode::Replace] {
+            for (keys, screen) in [("tieeng ", "tiêng "), ("exxit ", "exit "), ("ko ", "không ")] {
+                let (mut s, surr) = make_session(cfg.clone(), mode);
+                type_str(&mut s, keys);
+                let mut text = screen.to_string();
+                while !text.is_empty() {
+                    *surr.borrow_mut() = text.clone();
                     assert_eq!(s.process_key(&KeyEvent::new(Key::Backspace)), Action::PassThrough);
-                    assert!(s.escaped);
-                }
-                for want in ["exi", "ex", "e", ""] {
-                    s.process_key(&KeyEvent::new(Key::Backspace));
-                    assert_eq!(s.display(), want, "{mode:?} restore={restore}");
+                    assert!(!s.has_display(), "{keys}: không nạp lại từ cũ");
+                    text.pop();
                 }
             }
         }
     }
 
     #[test]
+    fn tone_key_after_deleting_space_edits_previous_word() {
+        for mode in [OutputMode::Preedit, OutputMode::Replace] {
+            let (mut s, surr) = make_session(Config::default(), mode);
+            type_str(&mut s, "tieeng ");
+            *surr.borrow_mut() = "tiêng ".into();
+            s.process_key(&KeyEvent::new(Key::Backspace));
+            *surr.borrow_mut() = "tiêng".into();
+            let act = s.process_key(&KeyEvent::ch('s'));
+            assert_eq!(act, Action::Replace { delete_before: 3, insert: "ếng".into(), pass_key: false });
+        }
+    }
+
+    #[test]
     fn literal_word_backspace_never_recomposes() {
         for keys in ["exi", "vieetjt", "vieetjtt"] {
-            let (mut s, _) = make_session(Config::default(), OutputMode::Preedit, None);
+            let (mut s, _) = make_session(Config::default(), OutputMode::Preedit);
             type_str(&mut s, keys);
             s.literal = true;
             s.word = s.raw_string();
@@ -1084,7 +1009,7 @@ mod tests {
     #[test]
     fn terminal_passes_escape_and_never_edits_committed_text() {
         let cfg = Config { auto_capitalize: true, ..Config::default() };
-        let (mut s, surr) = make_session(cfg, OutputMode::Preedit, None);
+        let (mut s, surr) = make_session(cfg, OutputMode::Preedit);
         s.set_field_kind(FieldKind::Terminal);
         type_str(&mut s, "tieengs");
         let esc = s.process_key(&KeyEvent::new(Key::Escape));

@@ -42,9 +42,9 @@
 - **Xử lý gõ tiếng Việt linh hoạt**:
   - Hỗ trợ quy tắc đặt dấu **Mới** (`oà, uý`) và **Cũ** (`òa, úy`).
   - Kiểm tra chính tả tiếng Việt và giữ nguyên từ tiếng Anh.
-  - Hỗ trợ sửa dấu từ trước con trỏ và khôi phục từ khi nhấn `Backspace` xoá dấu cách.
+  - Hỗ trợ sửa dấu từ ngay trước con trỏ; `Backspace` luôn xoá đúng một ký tự đang hiển thị.
   - Tuỳ chọn `w → ư`, phím `[ ] → ơ, ư`, gõ tắt phụ âm đầu (Quick Telex), viết hoa đầu câu / viết hoa thông minh và bảng gõ tắt (**Macro**).
-- **Nhận diện ngữ cảnh nhập liệu**: Tự động chuyển sang tiếng Anh tại các ô nhập mật khẩu và hỗ trợ cấu hình riêng theo từng ứng dụng.
+- **Nhận diện ngữ cảnh nhập liệu**: Tự động chuyển sang tiếng Anh tại các ô nhập mật khẩu.
 
 <table align="center">
   <tr>

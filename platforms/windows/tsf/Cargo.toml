@@ -3,6 +3,7 @@ name = "vntype-tsf"
 description = "Thư viện In-Process COM DLL (Windows TSF Text Service) của VNType."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true
@@ -17,9 +18,9 @@ crate-type = ["cdylib", "rlib"]
 vntype-config = { workspace = true }
 vntype-engine = { workspace = true }
 vntype-adapter = { workspace = true }
-vntype-win-ipc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+vntype-win-ipc = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

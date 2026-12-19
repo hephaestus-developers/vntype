@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use vntype_engine::{
-    Action, AppContext, Config, ConfigStore, Dictionary, FieldKind, ImeSession, KeyEvent, OutputMode,
-    Ports, SurroundingText, WordListDictionary, shared_dictionary,
+    Action, Config, ConfigStore, Dictionary, FieldKind, ImeSession, KeyEvent, OutputMode, Ports,
+    SurroundingText, WordListDictionary, shared_dictionary,
 };
 
 use crate::field_policy;
@@ -77,7 +77,6 @@ pub struct QueuedKey {
 #[derive(Clone)]
 struct SharedState {
     config: Config,
-    app: Option<String>,
     surrounding_before: Option<String>,
     dictionary: Arc<WordListDictionary>,
     config_version: u64,
@@ -94,12 +93,6 @@ impl ConfigStore for ControllerPorts {
         let mut s = self.0.borrow_mut();
         s.config = config.clone();
         s.config_version += 1;
-    }
-}
-
-impl AppContext for ControllerPorts {
-    fn current_app(&self) -> Option<String> {
-        self.0.borrow().app.clone()
     }
 }
 
@@ -168,14 +161,12 @@ impl AdapterController {
     pub fn new(config: Config, mode: OutputMode) -> Self {
         let shared = ControllerPorts(Rc::new(RefCell::new(SharedState {
             config,
-            app: None,
             surrounding_before: None,
             dictionary: shared_dictionary(),
             config_version: 0,
         })));
         let ports = Ports {
             config: Box::new(shared.clone()),
-            app: Box::new(shared.clone()),
             surrounding: Box::new(shared.clone()),
             dictionary: Box::new(shared.clone()),
         };
@@ -225,7 +216,7 @@ impl AdapterController {
         self.session.is_enabled()
     }
 
-    /// Trả về số phiên bản cấu hình nội bộ (tăng mỗi khi người dùng bấm `Alt+,` lưu trạng thái theo ứng dụng).
+    /// Trả về số phiên bản cấu hình nội bộ (tăng mỗi khi người dùng bật/tắt tiếng Việt).
     pub fn config_version(&self) -> u64 {
         self.shared.0.borrow().config_version
     }
@@ -385,13 +376,12 @@ impl AdapterController {
         effects
     }
 
-    /// Thông báo ứng dụng nhận tiêu điểm thay đổi (`app_id`).
-    pub fn focus_changed(&mut self, app_id: Option<&str>) -> Vec<Effect> {
+    /// Thông báo ô nhập hoặc ứng dụng nhận tiêu điểm thay đổi.
+    pub fn focus_changed(&mut self) -> Vec<Effect> {
         let mut effects = self.cancel_pending_async();
         let before = self.session.display();
         let was_adopted = self.session.is_adopted();
-        self.shared.0.borrow_mut().app = app_id.map(str::to_string);
-        let act = self.session.focus_changed(app_id);
+        let act = self.session.focus_changed();
         effects.extend(self.translate_action(act, &before, was_adopted, None));
         effects
     }
@@ -477,9 +467,11 @@ impl AdapterController {
     }
 
     /// Áp một mảnh JSON cấu hình mới lên phiên hiện tại và trả về các hiệu ứng cần thực thi trước khi gõ tiếp.
+    ///
+    /// Khoá có giá trị sai được bỏ qua; chỉ trả về `None` khi chuỗi không phải đối tượng JSON.
     pub fn apply_config_json(&mut self, json_patch: &str) -> Option<Vec<Effect>> {
         let base = self.shared.0.borrow().config.clone();
-        let patched = base.apply_json_patch(json_patch)?;
+        let patched = base.apply_json_patch_lenient(json_patch).ok()?;
         Some(self.apply_config(patched))
     }
 
@@ -534,7 +526,7 @@ impl AdapterController {
         } else {
             ReplaceFallback::None
         };
-        let plan = plan_action_with_fallback(&adapter_action, &context, self.session.profile(), fallback);
+        let plan = plan_action_with_fallback(&adapter_action, &context, fallback);
 
         let mut effects = Vec::new();
         match plan.kind {

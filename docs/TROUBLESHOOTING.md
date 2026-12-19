@@ -19,6 +19,7 @@ Tài liệu này tổng hợp các vấn đề hay gặp khi cài đặt, sử d
 
 ### Đổi `macros.txt` hoặc `config.json` nhưng chưa thấy áp dụng ngay
 
+- Các giá trị sai trong `config.json` bị bỏ qua riêng từng khoá. Nếu cả tệp hỏng cú pháp, lần lưu kế tiếp chép tệp cũ sang `config.json.bak`.
 - `vntype-ibus` kiểm tra thay đổi file cấu hình với chu kỳ debounce **2 giây** khi gõ hoặc `FocusIn`. Hãy chờ ~2 giây hoặc chuyển focus sang cửa sổ khác rồi quay lại.
 
 ---

@@ -22,7 +22,7 @@ pub struct VntController {
     pub effect_items: Vec<VntEffect>,
     /// Vùng đệm lưu chuỗi `vnt_controller_display_text`.
     pub display_buf: CString,
-    /// Vùng đệm lưu chuỗi JSON cấu hình hoặc hồ sơ ứng dụng.
+    /// Vùng đệm lưu chuỗi JSON cấu hình.
     pub json_buf: CString,
     /// Vùng đệm lưu chuỗi kết quả chuyển đổi bảng mã.
     pub charset_buf: CString,

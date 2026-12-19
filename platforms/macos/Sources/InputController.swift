@@ -13,7 +13,7 @@ final class VNTypeInputController: IMKInputController {
     private var currentClient: AnyObject?
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
-        let initialJSON = Self.defaultConfigURL().flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let initialJSON = Self.defaultConfigURL().flatMap { VntBridge.loadConfigWithMacrosJSON(configPath: $0.path) }
         self.bridge = VntBridge(configJSON: initialJSON, mode: 0)
         super.init(server: server, delegate: delegate, client: inputClient)
         currentClient = inputClient as AnyObject?
@@ -31,7 +31,7 @@ final class VNTypeInputController: IMKInputController {
 
     @objc private func onConfigChanged(_ notification: Notification) {
         guard let url = Self.defaultConfigURL(),
-              let json = try? String(contentsOf: url, encoding: .utf8),
+              let json = VntBridge.loadConfigWithMacrosJSON(configPath: url.path),
               let effects = bridge.applyConfigJSON(json),
               let client = currentClient else { return }
         VntBridge.execute(effects, on: ImkTextClient(client))
@@ -40,9 +40,7 @@ final class VNTypeInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         currentClient = sender as AnyObject?
-        let appID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        var effects = bridge.focusChanged(appID: appID)
-        effects.append(contentsOf: bridge.syncProfileOutputMode())
+        let effects = bridge.focusChanged()
         if let client = currentClient {
             VntBridge.execute(effects, on: ImkTextClient(client))
         }

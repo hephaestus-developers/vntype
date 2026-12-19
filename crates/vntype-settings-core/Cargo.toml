@@ -3,6 +3,7 @@ name = "vntype-settings-core"
 description = "Lõi quản lý trạng thái cài đặt, kiểm tra hợp lệ và khả năng nền tảng dùng chung cho giao diện VNType."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true

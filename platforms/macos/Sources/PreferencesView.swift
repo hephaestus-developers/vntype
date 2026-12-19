@@ -47,7 +47,6 @@ struct PreferencesView: View {
     @State private var smartCaps: Bool = false
 
     @State private var macroEnabled: Bool = true
-    @State private var macroUndo: Bool = true
     @State private var macroDigits: Bool = false
     @State private var macroCount: Int = 0
 
@@ -127,10 +126,9 @@ struct PreferencesView: View {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle("Cho phép gõ tắt", isOn: $macroEnabled)
-                            Toggle("Cho phép chữ số trong gõ tắt", isOn: $macroDigits)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Toggle("Backspace hoàn tác gõ tắt", isOn: $macroUndo)
+                            Toggle("Cho phép chữ số trong gõ tắt", isOn: $macroDigits)
                         }
                     }
                     if caps?.supports_macro_file_editor ?? true {
@@ -230,7 +228,6 @@ struct PreferencesView: View {
             "auto_capitalize": autoCapitalize,
             "smart_caps": smartCaps,
             "macro_enabled": macroEnabled,
-            "macro_undo": macroUndo,
             "macro_digits": macroDigits,
         ]
     }
@@ -249,7 +246,6 @@ struct PreferencesView: View {
         if let v = dict["auto_capitalize"] as? Bool { autoCapitalize = v }
         if let v = dict["smart_caps"] as? Bool { smartCaps = v }
         if let v = dict["macro_enabled"] as? Bool { macroEnabled = v }
-        if let v = dict["macro_undo"] as? Bool { macroUndo = v }
         if let v = dict["macro_digits"] as? Bool { macroDigits = v }
     }
 
@@ -267,7 +263,6 @@ struct PreferencesView: View {
         autoCapitalize = false
         smartCaps = false
         macroEnabled = true
-        macroUndo = true
         macroDigits = false
     }
 

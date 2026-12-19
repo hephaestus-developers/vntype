@@ -28,11 +28,8 @@ int main() {
     assert(std::strcmp(commitList.effects[0].text, "tiếng ") == 0);
     assert(commitList.effects[1].kind == VNT_EFFECT_CLEAR_PREEDIT);
 
-    // Kiểm tra hồ sơ ứng dụng và giao dịch Replace bất đồng bộ với timer
-    vnt_controller_focus_changed(ctrl, "alacritty");
-    assert(vnt_controller_profile_output_mode(ctrl) == 2);
-
-    vnt_controller_focus_changed(ctrl, "chrome");
+    // Kiểm tra giao dịch Replace bất đồng bộ với timer
+    vnt_controller_focus_changed(ctrl);
     vnt_controller_set_async_replace(ctrl, true);
     vnt_controller_set_surrounding_utf16(ctrl, "Chào", 4, 4);
     VntEffectList rep = vnt_controller_process_char(ctrl, static_cast<uint32_t>('s'), false, false, false, 31);

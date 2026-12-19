@@ -901,9 +901,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -1209,7 +1209,7 @@ checksum = "03c2856837ef78f57382f06b2b8563a2f512f7185d732608fd9176cb3b8edf0e"
 
 [[package]]
 name = "vntype-adapter"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "criterion",
  "vntype-engine",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-cli"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "vntype-adapter",
  "vntype-config",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-config"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "blake3",
  "serde",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-core"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "arrayvec",
  "criterion",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-engine"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "criterion",
  "unicode-normalization",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-ffi"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde_json",
  "vntype-adapter",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-hook"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "vntype-adapter",
  "vntype-config",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-ibus"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-linux-settings"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "gtk",
  "serde_json",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-settings"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde_json",
  "vntype-config",
@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-settings-core"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-syllable"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "criterion",
  "serde",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-tsf"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "vntype-adapter",
  "vntype-config",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "vntype-win-ipc"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "windows-sys",
 ]

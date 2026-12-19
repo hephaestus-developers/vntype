@@ -5,22 +5,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub use vntype_config::{
-    AppProfile, CONFIG_SCHEMA_VERSION, Config, OutputMode, SwitchKey, UnicodeForm, app_aliases,
-    default_app_profiles, normalize_app_id, resolve_profile, save_config_atomic,
+    CONFIG_SCHEMA_VERSION, Config, OutputMode, SwitchKey, UnicodeForm, save_config_atomic,
 };
 
 /// Cổng đọc và lưu cấu hình người dùng.
 pub trait ConfigStore {
     /// Tải cấu hình hiện tại.
     fn load(&self) -> Config;
-    /// Lưu cấu hình đã cập nhật (ví dụ khi người dùng bật/tắt tiếng Việt cho một ứng dụng).
+    /// Lưu cấu hình đã cập nhật (ví dụ khi người dùng bật/tắt tiếng Việt).
     fn save(&self, config: &Config);
-}
-
-/// Cổng truy vấn thông tin ứng dụng đang nhận tiêu điểm bàn phím.
-pub trait AppContext {
-    /// Trả về định danh ứng dụng hiện tại (tên tiến trình, Bundle ID hoặc `WM_CLASS`).
-    fn current_app(&self) -> Option<String>;
 }
 
 /// Cổng đọc văn bản xung quanh con trỏ soạn thảo của ứng dụng đích.
@@ -37,12 +30,10 @@ pub trait Dictionary {
     fn is_vietnamese(&self, word: &str) -> bool;
 }
 
-/// Tập hợp 4 cổng ra được tiêm vào [`crate::session::ImeSession`].
+/// Tập hợp 3 cổng ra được tiêm vào [`crate::session::ImeSession`].
 pub struct Ports {
     /// Cổng quản lý cấu hình.
     pub config: Box<dyn ConfigStore>,
-    /// Cổng truy vấn ngữ cảnh ứng dụng.
-    pub app: Box<dyn AppContext>,
     /// Cổng truy vấn văn bản trước con trỏ.
     pub surrounding: Box<dyn SurroundingText>,
     /// Cổng tra cứu từ điển.
@@ -106,22 +97,6 @@ impl ConfigStore for JsonFileConfigStore {
     }
 }
 
-/// Ngữ cảnh ứng dụng cố định (dùng cho các nền tảng không báo `app_id` hoặc khi kiểm thử).
-pub struct StaticAppContext(pub Option<String>);
-
-impl StaticAppContext {
-    /// Tạo ngữ cảnh ứng dụng cố định với tên `app`.
-    pub fn new(app: &str) -> Self {
-        StaticAppContext(Some(app.to_string()))
-    }
-}
-
-impl AppContext for StaticAppContext {
-    fn current_app(&self) -> Option<String> {
-        self.0.clone()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,8 +108,5 @@ mod tests {
         cfg.input_method = "vni".into();
         shared.save(&cfg);
         assert_eq!(shared.load().input_method, "vni");
-
-        let app = StaticAppContext::new("chrome");
-        assert_eq!(app.current_app().as_deref(), Some("chrome"));
     }
 }

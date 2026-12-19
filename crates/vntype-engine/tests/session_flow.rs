@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use vntype_engine::{
     Action, Config, FieldKind, ImeSession, Key, KeyEvent, MemoryConfigStore, OutputMode, Ports,
-    SharedConfigStore, StaticAppContext, SurroundingText, shared_dictionary,
+    SharedConfigStore, SurroundingText, shared_dictionary,
 };
 
 struct BufSurrounding(Rc<RefCell<String>>);
@@ -27,7 +27,6 @@ fn end_to_end_session_replace_and_macro_flow() {
 
     let ports = Ports {
         config: Box::new(store.clone()),
-        app: Box::new(StaticAppContext::new("chrome")),
         surrounding: Box::new(BufSurrounding(screen.clone())),
         dictionary: Box::new(shared_dictionary()),
     };

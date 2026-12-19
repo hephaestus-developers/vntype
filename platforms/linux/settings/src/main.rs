@@ -133,7 +133,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         .column_homogeneous(true)
         .build();
 
-    let chk_default_vi = gtk::CheckButton::with_label("Bật tiếng Việt mặc định");
     let chk_spell = gtk::CheckButton::with_label("Bật kiểm tra chính tả");
     let chk_w_as_u = gtk::CheckButton::with_label("Phím w đứng riêng thành ư (Telex)");
     let chk_brackets = gtk::CheckButton::with_label("Phím [ / ] thành ơ / ư (Telex)");
@@ -143,7 +142,7 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
     let chk_auto_cap = gtk::CheckButton::with_label("Tự viết hoa đầu câu");
     let chk_smart_caps = gtk::CheckButton::with_label("Giữ chữ hoa 2 chữ cái đầu");
 
-    let left_opts = [&chk_default_vi, &chk_spell, &chk_w_as_u, &chk_brackets, &chk_quick_telex];
+    let left_opts = [&chk_spell, &chk_w_as_u, &chk_brackets, &chk_quick_telex];
     let right_opts = [&chk_coda_k, &chk_edit_prev, &chk_auto_cap, &chk_smart_caps];
 
     for (i, chk) in left_opts.iter().enumerate() {
@@ -161,12 +160,10 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
     let macro_grid =
         gtk::Grid::builder().row_spacing(6).column_spacing(18).column_homogeneous(true).build();
     let chk_macro_enabled = gtk::CheckButton::with_label("Cho phép gõ tắt");
-    let chk_macro_undo = gtk::CheckButton::with_label("Backspace hoàn tác gõ tắt");
     let chk_macro_digits = gtk::CheckButton::with_label("Cho phép chữ số trong gõ tắt");
 
     macro_grid.attach(&chk_macro_enabled, 0, 0, 1, 1);
-    macro_grid.attach(&chk_macro_undo, 1, 0, 1, 1);
-    macro_grid.attach(&chk_macro_digits, 0, 1, 1, 1);
+    macro_grid.attach(&chk_macro_digits, 1, 0, 1, 1);
     macro_box.pack_start(&macro_grid, false, false, 0);
 
     if caps.supports_macro_file_editor {
@@ -226,7 +223,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         let charset_combo = charset_combo.clone();
         let tone_new = tone_new.clone();
         let tone_old = tone_old.clone();
-        let chk_default_vi = chk_default_vi.clone();
         let chk_spell = chk_spell.clone();
         let chk_w_as_u = chk_w_as_u.clone();
         let chk_brackets = chk_brackets.clone();
@@ -236,7 +232,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         let chk_auto_cap = chk_auto_cap.clone();
         let chk_smart_caps = chk_smart_caps.clone();
         let chk_macro_enabled = chk_macro_enabled.clone();
-        let chk_macro_undo = chk_macro_undo.clone();
         let chk_macro_digits = chk_macro_digits.clone();
         let btn_revert = btn_revert.clone();
 
@@ -252,7 +247,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
                 ToneStyle::Old => tone_old.set_active(true),
             }
 
-            chk_default_vi.set_active(d.default_vietnamese);
             chk_spell.set_active(d.spell_check);
             chk_w_as_u.set_active(d.w_as_u);
             chk_brackets.set_active(d.bracket_keys);
@@ -262,7 +256,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
             chk_auto_cap.set_active(d.auto_capitalize);
             chk_smart_caps.set_active(d.smart_caps);
             chk_macro_enabled.set_active(d.macro_enabled);
-            chk_macro_undo.set_active(d.macro_undo);
             chk_macro_digits.set_active(d.macro_digits);
 
             btn_revert.set_sensitive(vm.is_dirty());
@@ -276,7 +269,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         let im_combo = im_combo.clone();
         let charset_combo = charset_combo.clone();
         let tone_new = tone_new.clone();
-        let chk_default_vi = chk_default_vi.clone();
         let chk_spell = chk_spell.clone();
         let chk_w_as_u = chk_w_as_u.clone();
         let chk_brackets = chk_brackets.clone();
@@ -286,7 +278,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         let chk_auto_cap = chk_auto_cap.clone();
         let chk_smart_caps = chk_smart_caps.clone();
         let chk_macro_enabled = chk_macro_enabled.clone();
-        let chk_macro_undo = chk_macro_undo.clone();
         let chk_macro_digits = chk_macro_digits.clone();
         let btn_revert = btn_revert.clone();
 
@@ -303,7 +294,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
             }
             vm.set_tone_style(if tone_new.is_active() { ToneStyle::New } else { ToneStyle::Old });
 
-            vm.draft.default_vietnamese = chk_default_vi.is_active();
             vm.draft.spell_check = chk_spell.is_active();
             vm.draft.w_as_u = chk_w_as_u.is_active();
             vm.draft.bracket_keys = chk_brackets.is_active();
@@ -313,7 +303,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
             vm.draft.auto_capitalize = chk_auto_cap.is_active();
             vm.draft.smart_caps = chk_smart_caps.is_active();
             vm.draft.macro_enabled = chk_macro_enabled.is_active();
-            vm.draft.macro_undo = chk_macro_undo.is_active();
             vm.draft.macro_digits = chk_macro_digits.is_active();
 
             btn_revert.set_sensitive(vm.is_dirty());
@@ -331,7 +320,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         radio.connect_toggled(move |_| f());
     }
     for chk in [
-        &chk_default_vi,
         &chk_spell,
         &chk_w_as_u,
         &chk_brackets,
@@ -341,7 +329,6 @@ fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
         &chk_auto_cap,
         &chk_smart_caps,
         &chk_macro_enabled,
-        &chk_macro_undo,
         &chk_macro_digits,
     ] {
         let f = sync_vm_from_ui.clone();

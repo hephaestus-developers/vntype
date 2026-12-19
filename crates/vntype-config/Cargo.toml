@@ -1,8 +1,9 @@
 [package]
 name = "vntype-config"
-description = "Quản lý lược đồ cấu hình, hồ sơ ứng dụng và lưu tệp nguyên tử."
+description = "Quản lý lược đồ cấu hình và lưu tệp nguyên tử."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true

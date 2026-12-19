@@ -79,6 +79,7 @@ pub mod win_edit_session {
     use vntype_adapter::Effect;
 
     use crate::composition::CompositionTracker;
+    use crate::input_scope::win_input_scope_query::query_context_input_scopes;
 
     use super::{TsfContextBackend, apply_effects_in_edit_session};
 
@@ -218,6 +219,26 @@ pub mod win_edit_session {
                 let _ = range.SetText(self.ec, 0, &utf16);
                 self.set_caret_to_range_end(&range);
             }
+        }
+    }
+
+    /// Phiên chỉ đọc, lấy danh sách `InputScope` tại con trỏ (nhận ra ô mật khẩu, URL, ...).
+    #[implement(ITfEditSession)]
+    pub struct InputScopeSession {
+        context: ITfContext,
+        scopes: Rc<RefCell<Option<Vec<i32>>>>,
+    }
+
+    impl InputScopeSession {
+        pub fn new(context: ITfContext, scopes: Rc<RefCell<Option<Vec<i32>>>>) -> Self {
+            Self { context, scopes }
+        }
+    }
+
+    impl ITfEditSession_Impl for InputScopeSession_Impl {
+        fn DoEditSession(&self, ec: u32) -> windows_core::Result<()> {
+            *self.scopes.borrow_mut() = Some(query_context_input_scopes(&self.context, ec));
+            Ok(())
         }
     }
 

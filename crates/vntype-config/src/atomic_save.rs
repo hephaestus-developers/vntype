@@ -29,6 +29,19 @@ fn unique_tmp_path(target: &Path) -> PathBuf {
     target.with_file_name(format!(".{name}.{pid}.{seq}.tmp"))
 }
 
+/// Nếu tệp đang có không phải JSON hợp lệ (ví dụ sửa tay bị lỗi cú pháp), chép sang `<tên>.bak` trước khi ghi đè.
+fn backup_if_unreadable(path: &Path) -> std::io::Result<()> {
+    let Ok(old) = std::fs::read(path) else { return Ok(()) };
+    if old.trim_ascii().is_empty()
+        || std::str::from_utf8(&old).is_ok_and(|s| Config::from_json_lenient(s).is_ok())
+    {
+        return Ok(());
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bak");
+    std::fs::copy(path, path.with_file_name(name)).map(|_| ())
+}
+
 /// Lưu cấu hình `config` xuống đường dẫn `path` một cách nguyên tử.
 ///
 /// # Examples
@@ -46,6 +59,7 @@ pub fn save_config_atomic(path: impl AsRef<Path>, config: &Config) -> Result<(),
         std::fs::create_dir_all(parent)?;
     }
     let serialized = serde_json::to_string_pretty(config)?;
+    backup_if_unreadable(path)?;
     let tmp_path = unique_tmp_path(path);
 
     let write_res = (|| -> std::io::Result<()> {
@@ -82,6 +96,11 @@ mod tests {
         save_config_atomic(&path, &cfg).unwrap();
         let loaded = load_config_file(&path).unwrap();
         assert_eq!(loaded.input_method, "vni");
+
+        // Tệp hỏng cú pháp được giữ lại bản sao trước khi ghi đè
+        std::fs::write(&path, "{\"smart_caps\": true,").unwrap();
+        save_config_atomic(&path, &cfg).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("config.json.bak")).unwrap(), "{\"smart_caps\": true,");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

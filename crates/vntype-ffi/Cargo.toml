@@ -3,6 +3,7 @@ name = "vntype-ffi"
 description = "Giao diện nhị phân C ABI chuẩn của bộ gõ tiếng Việt VNType."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 keywords.workspace = true

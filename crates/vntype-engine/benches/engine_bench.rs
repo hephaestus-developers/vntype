@@ -3,8 +3,8 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use vntype_engine::{
-    Dictionary, ImeSession, KeyEvent, MemoryConfigStore, OutputMode, Ports, StaticAppContext,
-    SurroundingText, WordListDictionary, expand_single_macro, match_phrase_macro, shared_dictionary,
+    Dictionary, ImeSession, KeyEvent, MemoryConfigStore, OutputMode, Ports, SurroundingText,
+    WordListDictionary, expand_single_macro, shared_dictionary,
 };
 
 struct NoSurrounding;
@@ -18,7 +18,6 @@ impl SurroundingText for NoSurrounding {
 fn make_session() -> ImeSession {
     let ports = Ports {
         config: Box::new(MemoryConfigStore::default()),
-        app: Box::new(StaticAppContext::new("bench")),
         surrounding: Box::new(NoSurrounding),
         dictionary: Box::new(shared_dictionary()),
     };
@@ -83,15 +82,11 @@ fn bench_macros(c: &mut Criterion) {
     for size in [20usize, 1_000] {
         let macros = build_macros(size);
         let target_key = format!("m{}", size / 2);
-        let phrase = format!("xin chào {target_key}");
 
         group.bench_function(format!("expand_single_{size}"), |b| {
             b.iter(|| {
                 black_box(expand_single_macro(&macros, black_box(&target_key), black_box(&target_key)))
             });
-        });
-        group.bench_function(format!("match_phrase_{size}"), |b| {
-            b.iter(|| black_box(match_phrase_macro(&macros, black_box(&phrase), 3)));
         });
     }
 

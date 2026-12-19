@@ -1,10 +1,7 @@
 //! Integration tests kiểm tra luồng cấu hình đầu-cuối của `vntype-config`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use vntype_config::{
-    AppProfile, Config, OutputMode, ToneStyle, fingerprint_bytes, load_config_file, normalize_app_id,
-    resolve_profile, save_config_atomic,
-};
+use vntype_config::{Config, ToneStyle, fingerprint_bytes, load_config_file, save_config_atomic};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -14,11 +11,7 @@ fn end_to_end_save_patch_fingerprint_and_resolve() {
     let dir = std::env::temp_dir().join(format!("vntype_cfg_it_{}_{}", std::process::id(), seq));
     let path = dir.join("nested").join("config.json");
 
-    let mut cfg = Config::default();
-    cfg.app_profiles.insert(
-        normalize_app_id(Some("alacritty")),
-        AppProfile { vietnamese: Some(false), ..Default::default() },
-    );
+    let cfg = Config { default_vietnamese: false, ..Config::default() };
 
     save_config_atomic(&path, &cfg).unwrap();
     let raw_bytes = std::fs::read(&path).unwrap();
@@ -32,9 +25,7 @@ fn end_to_end_save_patch_fingerprint_and_resolve() {
     let new_bytes = std::fs::read(&path).unwrap();
     assert_ne!(fingerprint_bytes(&raw_bytes), fingerprint_bytes(&new_bytes));
 
-    let profile = resolve_profile(&patched, Some("io.alacritty"));
-    assert_eq!(profile.output_mode, Some(OutputMode::Replace));
-    assert_eq!(profile.vietnamese, Some(false));
+    assert!(!patched.default_vietnamese);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
