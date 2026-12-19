@@ -50,19 +50,19 @@ impl WindowsHookProcessor {
         let mut batches = Vec::new();
         let mut forward_original = false;
 
-        for eff in effects {
+        for eff in &effects {
             match eff {
                 Effect::CommitText { text } => {
                     if !text.is_empty() {
-                        batches.push(WinInputBatch::SendUnicodeText(text));
+                        batches.push(WinInputBatch::SendUnicodeText(text.clone()));
                     }
                 }
                 Effect::ReplaceText { delete_utf16, insert, .. } => {
-                    if delete_utf16 > 0 {
-                        batches.push(WinInputBatch::SendBackspaces(delete_utf16));
+                    if *delete_utf16 > 0 {
+                        batches.push(WinInputBatch::SendBackspaces(*delete_utf16));
                     }
                     if !insert.is_empty() {
-                        batches.push(WinInputBatch::SendUnicodeText(insert));
+                        batches.push(WinInputBatch::SendUnicodeText(insert.clone()));
                     }
                 }
                 Effect::ForwardKey { .. } => {
@@ -72,7 +72,7 @@ impl WindowsHookProcessor {
             }
         }
 
-        let consume_physical_key = !batches.is_empty() && !forward_original;
+        let consume_physical_key = !effects.is_empty() && !forward_original;
         (consume_physical_key, batches)
     }
 
@@ -326,7 +326,9 @@ pub mod win_hook {
 
     /// Gửi các batch backspace / Unicode tới ứng dụng đích qua `SendInput` (hoặc Clipboard nếu bật).
     pub fn send_input_batches(batches: &[WinInputBatch], use_clipboard: bool) {
+        const SC_BACK: u16 = 0x0E;
         let mut inputs: Vec<INPUT> = Vec::new();
+        let mut sent_backspace = false;
         for batch in batches {
             match batch {
                 WinInputBatch::SendBackspaces(count) => {
@@ -336,7 +338,7 @@ pub mod win_hook {
                             Anonymous: INPUT_0 {
                                 ki: KEYBDINPUT {
                                     wVk: VK_BACK,
-                                    wScan: 0,
+                                    wScan: SC_BACK,
                                     dwFlags: 0,
                                     time: 0,
                                     dwExtraInfo: VNTYPE_INJECTED_TAG,
@@ -348,7 +350,7 @@ pub mod win_hook {
                             Anonymous: INPUT_0 {
                                 ki: KEYBDINPUT {
                                     wVk: VK_BACK,
-                                    wScan: 0,
+                                    wScan: SC_BACK,
                                     dwFlags: KEYEVENTF_KEYUP,
                                     time: 0,
                                     dwExtraInfo: VNTYPE_INJECTED_TAG,
@@ -356,8 +358,16 @@ pub mod win_hook {
                             },
                         });
                     }
+                    if *count > 0 {
+                        flush_inputs(&mut inputs);
+                        sent_backspace = true;
+                    }
                 }
                 WinInputBatch::SendUnicodeText(text) => {
+                    if sent_backspace {
+                        std::thread::sleep(Duration::from_millis(2));
+                        sent_backspace = false;
+                    }
                     if use_clipboard {
                         flush_inputs(&mut inputs);
                         if paste_text_via_clipboard(text) {
@@ -800,5 +810,31 @@ mod tests {
         let (consume_tsf, batches_tsf) = hook.process_hook_key(&routing, 600, KeyEvent::ch('a'), 0x41);
         assert!(!consume_tsf);
         assert!(batches_tsf.is_empty());
+    }
+
+    #[test]
+    fn redundant_w_in_thuwowngf_is_consumed_and_renders_thuong() {
+        let routing = SharedRoutingBlock::new();
+        let mut hook = WindowsHookProcessor::new(Config::default());
+        let mut screen = String::new();
+
+        for ch in "thuwowngf".chars() {
+            let (consume, batches) = hook.process_hook_key(&routing, 1, KeyEvent::ch(ch), 0);
+            for b in batches {
+                match b {
+                    WinInputBatch::SendBackspaces(n) => {
+                        for _ in 0..n {
+                            screen.pop();
+                        }
+                    }
+                    WinInputBatch::SendUnicodeText(t) => screen.push_str(&t),
+                }
+            }
+            if !consume {
+                screen.push(ch);
+            }
+        }
+
+        assert_eq!(screen, "thường");
     }
 }
