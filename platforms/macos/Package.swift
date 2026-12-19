@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 5.9
 // Cấu hình gói Swift Package Manager cho ứng dụng VNType InputMethodKit trên macOS.
 
 import PackageDescription
