@@ -1443,7 +1443,7 @@ pub mod win_gui {
                 let hinst = GetModuleHandleW(null());
                 let icon_big = LoadImageW(
                     hinst,
-                    std::ptr::dangling::<u16>(),
+                    std::ptr::without_provenance::<u16>(1),
                     IMAGE_ICON,
                     GetSystemMetrics(SM_CXICON),
                     GetSystemMetrics(SM_CYICON),
@@ -1451,7 +1451,7 @@ pub mod win_gui {
                 ) as HICON;
                 let icon_sm = LoadImageW(
                     hinst,
-                    std::ptr::dangling::<u16>(),
+                    std::ptr::without_provenance::<u16>(1),
                     IMAGE_ICON,
                     GetSystemMetrics(SM_CXSMICON),
                     GetSystemMetrics(SM_CYSMICON),
