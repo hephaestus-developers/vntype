@@ -5,7 +5,7 @@ umask 022
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/linux}"
 OFFLINE="${VNTYPE_OFFLINE:-0}"
-PROFILE="${PROFILE:-release}"
+PROFILE="${PROFILE:-debug}"
 
 for arg in "$@"; do
     case "$arg" in
@@ -62,6 +62,7 @@ cmake -B "$FCITX_BUILD" -S "$ROOT_DIR/platforms/linux/fcitx5" \
     -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR="lib/$MULTIARCH" \
+    -DVNTYPE_STATIC_LIB="$ROOT_DIR/target/$PROFILE/libvntype_ffi.a" \
     -DVNTYPE_STATIC_LIB="$ROOT_DIR/target/$PROFILE/libvntype_ffi.a"
 cmake --build "$FCITX_BUILD" -j"$(nproc)"
 

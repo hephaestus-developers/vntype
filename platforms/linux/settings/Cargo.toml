@@ -19,4 +19,6 @@ vntype-config = { workspace = true }
 vntype-core = { workspace = true }
 vntype-settings-core = { workspace = true }
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 gtk = { workspace = true }

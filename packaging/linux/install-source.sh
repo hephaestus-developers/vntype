@@ -8,6 +8,7 @@ UNINSTALL=0
 WITH_IBUS=1
 WITH_FCITX5=1
 OFFLINE="${VNTYPE_OFFLINE:-0}"
+PROFILE="${PROFILE:-debug}"
 
 usage() {
     cat <<EOF
@@ -17,6 +18,8 @@ Build and install VNType from source on Linux.
 
 Options:
   --prefix <dir>       Install prefix (default: /usr/local)
+  --debug              Build debug binaries (default)
+  --release            Build release binaries
   --uninstall          Uninstall VNType files from <prefix>
   --without-ibus       Skip building/installing vntype-ibus
   --without-fcitx5     Skip building/installing vntype-fcitx5
@@ -30,6 +33,14 @@ while [[ $# -gt 0 ]]; do
         --prefix)
             PREFIX="$2"
             shift 2
+            ;;
+        --debug)
+            PROFILE="debug"
+            shift
+            ;;
+        --release)
+            PROFILE="release"
+            shift
             ;;
         --uninstall)
             UNINSTALL=1
@@ -74,7 +85,13 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     exit 0
 fi
 
-CARGO_FLAGS=(--release)
+CARGO_FLAGS=()
+CMAKE_BUILD_TYPE="Release"
+if [[ "$PROFILE" == "release" ]]; then
+    CARGO_FLAGS+=(--release)
+else
+    CMAKE_BUILD_TYPE="Debug"
+fi
 if [[ "$OFFLINE" == "1" ]]; then
     CARGO_FLAGS+=(--offline)
 fi
@@ -82,16 +99,16 @@ fi
 PACKAGES=(-p vntype-cli)
 [[ "$WITH_IBUS" -eq 1 ]] && PACKAGES+=(-p vntype-ibus -p vntype-linux-settings)
 
-echo "Building Rust workspace packages: ${PACKAGES[*]}"
+echo "Building Rust workspace packages ($PROFILE): ${PACKAGES[*]}"
 cargo build "${CARGO_FLAGS[@]}" "${PACKAGES[@]}" --manifest-path "$ROOT_DIR/Cargo.toml"
 
 echo "Installing common binaries to $PREFIX/bin..."
-install -Dm755 "$ROOT_DIR/target/release/vntype-cli" "$PREFIX/bin/vntype-cli"
+install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-cli" "$PREFIX/bin/vntype-cli"
 
 if [[ "$WITH_IBUS" -eq 1 ]]; then
     echo "Installing vntype-ibus and vntype-linux-settings..."
-    install -Dm755 "$ROOT_DIR/target/release/vntype-ibus" "$PREFIX/libexec/vntype-ibus"
-    install -Dm755 "$ROOT_DIR/target/release/vntype-linux-settings" "$PREFIX/bin/vntype-linux-settings"
+    install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-ibus" "$PREFIX/libexec/vntype-ibus"
+    install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-linux-settings" "$PREFIX/bin/vntype-linux-settings"
     install -Dm644 "$ROOT_DIR/platforms/linux/settings/data/dev.hephaestus.vntype.settings.desktop" "$PREFIX/share/applications/dev.hephaestus.vntype.settings.desktop"
     install -Dm644 "$ROOT_DIR/docs/assets/logo.svg" "$PREFIX/share/icons/hicolor/scalable/apps/vntype.svg"
     mkdir -p "$PREFIX/share/ibus/component"
@@ -107,8 +124,9 @@ if [[ "$WITH_FCITX5" -eq 1 ]]; then
     FCITX_BUILD="$(mktemp -d)"
     trap 'rm -rf "$FCITX_BUILD"' EXIT
     cmake -B "$FCITX_BUILD" -S "$ROOT_DIR/platforms/linux/fcitx5" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="$PREFIX"
+        -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DVNTYPE_STATIC_LIB="$ROOT_DIR/target/$PROFILE/libvntype_ffi.a"
     cmake --build "$FCITX_BUILD" -j"$(nproc)"
     cmake --install "$FCITX_BUILD"
 fi

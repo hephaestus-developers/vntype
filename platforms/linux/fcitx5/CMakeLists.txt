@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(vntype-fcitx5 VERSION 0.1.0 LANGUAGES CXX)
 
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(STATUS "vntype-fcitx5 chỉ hỗ trợ Linux; bỏ qua cấu hình trên ${CMAKE_SYSTEM_NAME}.")
+    return()
+endif()
+
 include(GNUInstallDirs)
 include(CTest)
 set(CMAKE_CXX_STANDARD 20)

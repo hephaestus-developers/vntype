@@ -17,20 +17,18 @@ use crate::keymap::{IBUS_RELEASE_MASK, IBUS_SYSTEM_MODIFIER_MASK, translate_ibus
 #[cfg(all(debug_assertions, not(test)))]
 fn write_debug_log(msg: &str) {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     use std::sync::{Mutex, OnceLock};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     static LOG_FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
     let lock = LOG_FILE.get_or_init(|| {
-        Mutex::new(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .open("/tmp/vntype-ibus-debug.log")
-                .ok(),
-        )
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        Mutex::new(opts.open("/tmp/vntype-ibus-debug.log").ok())
     });
     if let Ok(mut guard) = lock.lock()
         && let Some(f) = guard.as_mut()

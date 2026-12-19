@@ -1,15 +1,26 @@
 //! Giao diện cài đặt native trên Linux (GTK3) theo bố cục một trang gọn gàng.
 
+#[cfg(target_os = "linux")]
 use std::cell::RefCell;
+#[cfg(target_os = "linux")]
 use std::process::Stdio;
+#[cfg(target_os = "linux")]
 use std::rc::Rc;
 
+#[cfg(target_os = "linux")]
 use gtk::gio::prelude::*;
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
-use vntype_config::{ToneStyle, default_config_path};
+#[cfg(target_os = "linux")]
+use vntype_config::ToneStyle;
+use vntype_config::default_config_path;
+#[cfg(target_os = "linux")]
 use vntype_core::{CHARSETS, charset_display_name};
-use vntype_settings_core::{PlatformCapabilities, SettingsViewModel};
+#[cfg(target_os = "linux")]
+use vntype_settings_core::PlatformCapabilities;
+use vntype_settings_core::SettingsViewModel;
 
+#[cfg(any(target_os = "linux", test))]
 const INPUT_METHODS: &[(&str, &str)] =
     &[("telex", "Telex"), ("simple_telex", "Simple Telex"), ("vni", "VNI"), ("viqr", "VIQR")];
 
@@ -29,6 +40,7 @@ Tuỳ chọn:
     );
 }
 
+#[cfg(target_os = "linux")]
 fn frame_with_content(title: &str, child: &impl IsA<gtk::Widget>) -> gtk::Frame {
     let frame = gtk::Frame::new(Some(title));
     frame.set_shadow_type(gtk::ShadowType::EtchedIn);
@@ -54,6 +66,16 @@ fn main() {
         return;
     }
 
+    run_gui(vm);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_gui(_vm: SettingsViewModel) {
+    eprintln!("vntype-linux-settings chỉ hỗ trợ giao diện GTK3 trên Linux.");
+}
+
+#[cfg(target_os = "linux")]
+fn run_gui(vm: SettingsViewModel) {
     let app = gtk::Application::new(Some("dev.hephaestus.vntype.settings"), Default::default());
     let vm_cell = Rc::new(RefCell::new(vm));
 
@@ -63,6 +85,7 @@ fn main() {
     app.run();
 }
 
+#[cfg(target_os = "linux")]
 fn build_ui(app: &gtk::Application, vm_cell: Rc<RefCell<SettingsViewModel>>) {
     let caps = PlatformCapabilities::linux();
 

@@ -125,33 +125,31 @@ pub mod win_edit_session {
         fn set_composition_text(&mut self, text: &str, cursor_utf16: u32) {
             let utf16: Vec<u16> = text.encode_utf16().collect();
             unsafe {
-                if self.composition.is_none() {
-                    if let (Ok(ctx_comp), Some(sel_range)) =
+                if self.composition.is_none()
+                    && let (Ok(ctx_comp), Some(sel_range)) =
                         (self.context.cast::<ITfContextComposition>(), self.current_selection_range())
-                    {
-                        if let Ok(comp) = ctx_comp.StartComposition(self.ec, &sel_range, self.comp_sink) {
-                            *self.composition = Some(comp);
-                        }
-                    }
+                    && let Ok(comp) = ctx_comp.StartComposition(self.ec, &sel_range, self.comp_sink)
+                {
+                    *self.composition = Some(comp);
                 }
 
-                if let Some(comp) = self.composition.as_ref() {
-                    if let Ok(range) = comp.GetRange() {
-                        let _ = range.SetText(self.ec, 0, &utf16);
-                        if let Ok(caret) = range.Clone() {
+                if let Some(comp) = self.composition.as_ref()
+                    && let Ok(range) = comp.GetRange()
+                {
+                    let _ = range.SetText(self.ec, 0, &utf16);
+                    if let Ok(caret) = range.Clone() {
+                        let _ = caret.Collapse(self.ec, TF_ANCHOR_END);
+                        let back = utf16.len().saturating_sub(cursor_utf16 as usize) as i32;
+                        if back > 0 {
+                            let mut shifted = 0i32;
+                            let _ = caret.ShiftStart(self.ec, -back, &mut shifted, core::ptr::null());
                             let _ = caret.Collapse(self.ec, TF_ANCHOR_END);
-                            let back = utf16.len().saturating_sub(cursor_utf16 as usize) as i32;
-                            if back > 0 {
-                                let mut shifted = 0i32;
-                                let _ = caret.ShiftStart(self.ec, -back, &mut shifted, core::ptr::null());
-                                let _ = caret.Collapse(self.ec, TF_ANCHOR_END);
-                            }
-                            let sel = [TF_SELECTION {
-                                range: ManuallyDrop::new(Some(caret)),
-                                style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: false.into() },
-                            }];
-                            let _ = self.context.SetSelection(self.ec, &sel);
                         }
+                        let sel = [TF_SELECTION {
+                            range: ManuallyDrop::new(Some(caret)),
+                            style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: false.into() },
+                        }];
+                        let _ = self.context.SetSelection(self.ec, &sel);
                     }
                 }
             }
@@ -193,14 +191,14 @@ pub mod win_edit_session {
             }
 
             unsafe {
-                if let Ok(insert_at_sel) = self.context.cast::<ITfInsertAtSelection>() {
-                    if let Ok(range) = insert_at_sel.InsertTextAtSelection(
+                if let Ok(insert_at_sel) = self.context.cast::<ITfInsertAtSelection>()
+                    && let Ok(range) = insert_at_sel.InsertTextAtSelection(
                         self.ec,
                         INSERT_TEXT_AT_SELECTION_FLAGS(0),
                         &utf16,
-                    ) {
-                        self.set_caret_to_range_end(&range);
-                    }
+                    )
+                {
+                    self.set_caret_to_range_end(&range);
                 }
             }
         }

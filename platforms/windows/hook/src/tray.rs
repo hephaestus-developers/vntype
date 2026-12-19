@@ -274,7 +274,7 @@ pub mod win_tray {
                 nid.uCallbackMessage = WM_TRAY_CALLBACK;
                 nid.hIcon = if initial.vietnamese_enabled { icon_v } else { icon_e };
                 fill_tip(&mut nid.szTip, &initial.tooltip_text());
-                Shell_NotifyIconW(NIM_ADD, &mut nid);
+                Shell_NotifyIconW(NIM_ADD, &nid);
 
                 Some(Self { hwnd, icon_v, icon_e })
             }
@@ -293,7 +293,7 @@ pub mod win_tray {
                 nid.uFlags = NIF_ICON | NIF_TIP;
                 nid.hIcon = icon;
                 fill_tip(&mut nid.szTip, &tip);
-                Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
             }
         }
 
@@ -308,7 +308,7 @@ pub mod win_tray {
                 nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
                 fill_wide_buf(&mut nid.szInfoTitle, title);
                 fill_wide_buf(&mut nid.szInfo, msg);
-                Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
             }
         }
 
@@ -355,7 +355,7 @@ pub mod win_tray {
                     nid.cbSize = core::mem::size_of::<NOTIFYICONDATAW>() as u32;
                     nid.hWnd = self.hwnd;
                     nid.uID = TRAY_ICON_ID;
-                    Shell_NotifyIconW(NIM_DELETE, &mut nid);
+                    Shell_NotifyIconW(NIM_DELETE, &nid);
                     DestroyWindow(self.hwnd);
                 }
                 if !self.icon_v.is_null() {

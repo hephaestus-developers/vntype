@@ -53,7 +53,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build .rpm packages
-        run: bash packaging/linux/package-rpm.sh
+        run: bash packaging/linux/package-rpm.sh --release
 
       - name: Upload .rpm artifacts
         uses: actions/upload-artifact@v4
@@ -81,7 +81,7 @@ jobs:
       - name: Build Windows portable .zip
         shell: pwsh
         run: |
-          ./packaging/windows/package-zip.ps1 -Arch ${{ matrix.arch }} -Target ${{ matrix.target }}
+          ./packaging/windows/package-zip.ps1 -Arch ${{ matrix.arch }} -Target ${{ matrix.target }} -Profile release
 
       - name: Upload Windows .zip artifacts
         uses: actions/upload-artifact@v4

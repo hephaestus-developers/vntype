@@ -460,21 +460,21 @@ pub mod win_hook {
                 MessageBeep(0x0000_0040);
             }
         }
-        if rt.config.show_feedback_notification {
-            if let Some(tray) = &rt.tray {
-                let msg = if rt.config.vietnamese_interface {
-                    if enabled {
-                        "Đã bật chế độ gõ Tiếng Việt"
-                    } else {
-                        "Đã tắt chế độ gõ Tiếng Việt (Tiếng Anh)"
-                    }
-                } else if enabled {
-                    "Vietnamese typing: ON"
+        if rt.config.show_feedback_notification
+            && let Some(tray) = &rt.tray
+        {
+            let msg = if rt.config.vietnamese_interface {
+                if enabled {
+                    "Đã bật chế độ gõ Tiếng Việt"
                 } else {
-                    "Vietnamese typing: OFF (English)"
-                };
-                tray.show_balloon("VNType", msg);
-            }
+                    "Đã tắt chế độ gõ Tiếng Việt (Tiếng Anh)"
+                }
+            } else if enabled {
+                "Vietnamese typing: ON"
+            } else {
+                "Vietnamese typing: OFF (English)"
+            };
+            tray.show_balloon("VNType", msg);
         }
     }
 

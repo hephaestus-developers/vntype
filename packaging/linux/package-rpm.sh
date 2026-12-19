@@ -5,6 +5,18 @@ umask 022
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/linux}"
 OFFLINE="${VNTYPE_OFFLINE:-0}"
+PROFILE="${PROFILE:-debug}"
+
+for arg in "$@"; do
+    case "$arg" in
+        --debug) PROFILE="debug" ;;
+        --release) PROFILE="release" ;;
+        *)
+            echo "Usage: $(basename "$0") [--debug|--release]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 for cmd in cargo cmake rpmbuild; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -16,10 +28,16 @@ done
 VERSION="${VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)}"
 ARCH="$(uname -m)"
 
-CARGO_FLAGS=(--release)
+CARGO_FLAGS=()
+CMAKE_BUILD_TYPE="Release"
+if [[ "$PROFILE" == "release" ]]; then
+    CARGO_FLAGS+=(--release)
+else
+    CMAKE_BUILD_TYPE="Debug"
+fi
 [[ "$OFFLINE" == "1" ]] && CARGO_FLAGS+=(--offline)
 
-echo "Building VNType $VERSION ($ARCH) release binaries..."
+echo "Building VNType $VERSION ($ARCH) $PROFILE binaries..."
 cargo build "${CARGO_FLAGS[@]}" \
     -p vntype-cli \
     -p vntype-ibus \
@@ -34,15 +52,16 @@ mkdir -p "$TOPDIR"/{BUILD,RPMS,SOURCES,SPECS,SRPMS} "$OUT_DIR"
 FCITX_BUILD="$TOPDIR/fcitx5-build"
 RPM_LIBDIR="$(rpm --eval '%{_libdir}' | sed 's|^/usr/||; s|^/||')"
 cmake -B "$FCITX_BUILD" -S "$ROOT_DIR/platforms/linux/fcitx5" \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" \
     -DCMAKE_INSTALL_PREFIX=/usr \
-    -DCMAKE_INSTALL_LIBDIR="$RPM_LIBDIR"
+    -DCMAKE_INSTALL_LIBDIR="$RPM_LIBDIR" \
+    -DVNTYPE_STATIC_LIB="$ROOT_DIR/target/$PROFILE/libvntype_ffi.a"
 cmake --build "$FCITX_BUILD" -j"$(nproc)"
 
 STAGE="$TOPDIR/SOURCES/stage"
-install -Dm755 "$ROOT_DIR/target/release/vntype-cli" "$STAGE/usr/bin/vntype-cli"
-install -Dm755 "$ROOT_DIR/target/release/vntype-ibus" "$STAGE/usr/libexec/vntype-ibus"
-install -Dm755 "$ROOT_DIR/target/release/vntype-linux-settings" "$STAGE/usr/bin/vntype-linux-settings"
+install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-cli" "$STAGE/usr/bin/vntype-cli"
+install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-ibus" "$STAGE/usr/libexec/vntype-ibus"
+install -Dm755 "$ROOT_DIR/target/$PROFILE/vntype-linux-settings" "$STAGE/usr/bin/vntype-linux-settings"
 install -Dm644 "$ROOT_DIR/platforms/linux/settings/data/dev.hephaestus.vntype.settings.desktop" "$STAGE/usr/share/applications/dev.hephaestus.vntype.settings.desktop"
 install -Dm644 "$ROOT_DIR/docs/assets/logo.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/vntype.svg"
 mkdir -p "$STAGE/usr/share/ibus/component"

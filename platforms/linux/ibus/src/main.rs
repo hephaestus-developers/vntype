@@ -3,7 +3,17 @@
 //! Hỗ trợ kết nối D-Bus thật tới IBus Daemon (`--ibus`) hoặc chạy ở chế độ kiểm thử IPC qua stdin.
 
 pub mod dbus_service;
+#[cfg(target_os = "linux")]
 pub mod ibus_dbus;
+#[cfg(not(target_os = "linux"))]
+pub mod ibus_dbus {
+    use std::path::PathBuf;
+
+    /// Chỉ hỗ trợ kết nối IBus D-Bus trên Linux.
+    pub fn run_ibus_daemon(_config_path: PathBuf) -> Result<(), String> {
+        Err("vntype-ibus --ibus chỉ chạy trên Linux.".into())
+    }
+}
 pub mod keymap;
 
 use std::io::{self, BufRead};

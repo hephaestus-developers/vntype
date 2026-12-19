@@ -256,8 +256,13 @@ pub mod win_tsf {
                     let _ = hr;
                 }
             }
-            let res = *eaten.borrow();
-            res
+            *eaten.borrow()
+        }
+    }
+
+    impl Default for WinTextService {
+        fn default() -> Self {
+            Self::new()
         }
     }
 
@@ -285,10 +290,10 @@ pub mod win_tsf {
                         let _ = ks_mgr.UnadviseKeyEventSink(*self.client_id.borrow());
                     }
                     let cookie = *self.thread_mgr_cookie.borrow();
-                    if cookie != 0 {
-                        if let Ok(src) = mgr.cast::<ITfSource>() {
-                            let _ = src.UnadviseSink(cookie);
-                        }
+                    if cookie != 0
+                        && let Ok(src) = mgr.cast::<ITfSource>()
+                    {
+                        let _ = src.UnadviseSink(cookie);
                     }
                 }
             }
@@ -358,12 +363,12 @@ pub mod win_tsf {
             let field_effects = svc.controller.set_field_kind(kind);
             drop(svc);
 
-            if let Ok(doc_mgr) = pdimfocus.ok() {
-                if let Ok(ctx) = unsafe { doc_mgr.GetTop() } {
-                    let mut all = focus_effects;
-                    all.extend(field_effects);
-                    let _ = self.run_edit_session(&ctx, all, self.to_interface());
-                }
+            if let Ok(doc_mgr) = pdimfocus.ok()
+                && let Ok(ctx) = unsafe { doc_mgr.GetTop() }
+            {
+                let mut all = focus_effects;
+                all.extend(field_effects);
+                let _ = self.run_edit_session(&ctx, all, self.to_interface());
             }
             Ok(())
         }
@@ -379,10 +384,10 @@ pub mod win_tsf {
 
     impl ITfKeyEventSink_Impl for WinTextService_Impl {
         fn OnSetFocus(&self, fforeground: BOOL) -> windows_core::Result<()> {
-            if !fforeground.as_bool() {
-                if let Some(routing) = &self.routing {
-                    routing.clear_tsf_active(std::process::id());
-                }
+            if !fforeground.as_bool()
+                && let Some(routing) = &self.routing
+            {
+                routing.clear_tsf_active(std::process::id());
             }
             Ok(())
         }

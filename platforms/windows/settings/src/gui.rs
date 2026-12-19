@@ -207,6 +207,8 @@ pub mod win_gui {
             btn_revert: HWND,
         }
 
+        type CtrlLayout = (HWND, i32, i32, i32, i32);
+
         struct WindowState {
             vm: SettingsViewModel,
             caps: PlatformCapabilities,
@@ -218,12 +220,12 @@ pub mod win_gui {
             allow_close: bool,
             font: HFONT,
             controls: Option<Controls>,
-            ctrl_layouts: Vec<(HWND, i32, i32, i32, i32)>,
+            ctrl_layouts: Vec<CtrlLayout>,
             i18n_ctrls: Vec<(HWND, &'static str, &'static str)>,
         }
 
         thread_local! {
-            static PENDING_LAYOUTS: RefCell<Vec<(HWND, i32, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+            static PENDING_LAYOUTS: RefCell<Vec<CtrlLayout>> = const { RefCell::new(Vec::new()) };
         }
 
         fn to_wide(s: &str) -> Vec<u16> {
@@ -324,6 +326,7 @@ pub mod win_gui {
             }
         }
 
+        #[allow(clippy::too_many_arguments)]
         unsafe fn create_ctrl(
             parent: HWND,
             class: &str,
@@ -1440,7 +1443,7 @@ pub mod win_gui {
                 let hinst = GetModuleHandleW(null());
                 let icon_big = LoadImageW(
                     hinst,
-                    1usize as *const u16,
+                    std::ptr::dangling::<u16>(),
                     IMAGE_ICON,
                     GetSystemMetrics(SM_CXICON),
                     GetSystemMetrics(SM_CYICON),
@@ -1448,7 +1451,7 @@ pub mod win_gui {
                 ) as HICON;
                 let icon_sm = LoadImageW(
                     hinst,
-                    1usize as *const u16,
+                    std::ptr::dangling::<u16>(),
                     IMAGE_ICON,
                     GetSystemMetrics(SM_CXSMICON),
                     GetSystemMetrics(SM_CYSMICON),

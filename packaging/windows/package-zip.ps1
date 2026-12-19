@@ -4,6 +4,8 @@ param(
     [string]$Arch = "",
     [string]$Target = "",
     [string]$OutDir = "",
+    [ValidateSet("release", "debug")]
+    [string]$Profile = $(if ($env:PROFILE) { $env:PROFILE } else { "debug" }),
     [switch]$Offline
 )
 
@@ -29,19 +31,23 @@ if ($CargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $Version = "0.1.0"
 }
 
-$CargoArgs = @("build", "--release", "-p", "vntype-hook")
+$CargoArgs = @("build")
+if ($Profile -eq "release") {
+    $CargoArgs += "--release"
+}
+$CargoArgs += @("-p", "vntype-hook")
 if (-not [string]::IsNullOrEmpty($Target)) {
     $CargoArgs += @("--target", $Target)
-    $BinDir = Join-Path $RootDir "target\$Target\release"
+    $BinDir = Join-Path $RootDir "target\$Target\$Profile"
 } else {
-    $BinDir = Join-Path $RootDir "target\release"
+    $BinDir = Join-Path $RootDir "target\$Profile"
 }
 
 if ($Offline -or $env:VNTYPE_OFFLINE -eq "1") {
     $CargoArgs += "--offline"
 }
 
-Write-Host "Building VNType $Version ($Arch) Portable for Windows..."
+Write-Host "Building VNType $Version ($Arch) $Profile Portable for Windows..."
 & cargo @CargoArgs --manifest-path (Join-Path $RootDir "Cargo.toml")
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build failed with exit code $LASTEXITCODE"

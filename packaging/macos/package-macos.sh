@@ -7,6 +7,18 @@ MACOS_DIR="$ROOT_DIR/platforms/macos"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/macos}"
 OFFLINE="${VNTYPE_OFFLINE:-0}"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+PROFILE="${PROFILE:-debug}"
+
+for arg in "$@"; do
+    case "$arg" in
+        --debug) PROFILE="debug" ;;
+        --release) PROFILE="release" ;;
+        *)
+            echo "Usage: $(basename "$0") [--debug|--release]" >&2
+            exit 1
+            ;;
+    esac
+done
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "This script must be run on macOS (Darwin)." >&2
@@ -21,23 +33,24 @@ for cmd in cargo rustup swift lipo codesign pkgbuild hdiutil; do
 done
 
 VERSION="${VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)}"
-CARGO_FLAGS=(--release -p vntype-ffi --manifest-path "$ROOT_DIR/Cargo.toml")
+CARGO_FLAGS=(-p vntype-ffi --manifest-path "$ROOT_DIR/Cargo.toml")
+[[ "$PROFILE" == "release" ]] && CARGO_FLAGS+=(--release)
 [[ "$OFFLINE" == "1" ]] && CARGO_FLAGS+=(--offline)
 
-echo "Building universal libvntype_ffi.a (arm64 + x86_64)..."
+echo "Building universal libvntype_ffi.a ($PROFILE, arm64 + x86_64)..."
 cargo build "${CARGO_FLAGS[@]}" --target aarch64-apple-darwin
 cargo build "${CARGO_FLAGS[@]}" --target x86_64-apple-darwin
 
-mkdir -p "$ROOT_DIR/target/release"
+mkdir -p "$ROOT_DIR/target/$PROFILE"
 lipo -create \
-    "$ROOT_DIR/target/aarch64-apple-darwin/release/libvntype_ffi.a" \
-    "$ROOT_DIR/target/x86_64-apple-darwin/release/libvntype_ffi.a" \
-    -output "$ROOT_DIR/target/release/libvntype_ffi.a"
+    "$ROOT_DIR/target/aarch64-apple-darwin/$PROFILE/libvntype_ffi.a" \
+    "$ROOT_DIR/target/x86_64-apple-darwin/$PROFILE/libvntype_ffi.a" \
+    -output "$ROOT_DIR/target/$PROFILE/libvntype_ffi.a"
 
-echo "Building universal VNTypeIM via SwiftPM..."
+echo "Building universal VNTypeIM via SwiftPM ($PROFILE)..."
 pushd "$MACOS_DIR" >/dev/null
-swift build -c release --arch arm64 --arch x86_64
-BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+swift build -c "$PROFILE" --arch arm64 --arch x86_64
+BIN_DIR="$(swift build -c "$PROFILE" --arch arm64 --arch x86_64 --show-bin-path)"
 popd >/dev/null
 
 STAGE_DIR="$(mktemp -d)"
