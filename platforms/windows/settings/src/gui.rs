@@ -105,10 +105,11 @@ pub mod win_gui {
         use vntype_core::{CHARSETS, charset_display_name};
         use vntype_settings_core::{PlatformCapabilities, SettingsViewModel};
         use vntype_win_ipc::win_shm::SharedRoutingMapping;
-        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
         use windows_sys::Win32::Graphics::Gdi::{
             CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, CreateFontW, DEFAULT_CHARSET,
-            DEFAULT_PITCH, DeleteObject, FF_SWISS, FW_NORMAL, HFONT, InvalidateRect, OUT_DEFAULT_PRECIS,
+            DEFAULT_PITCH, DeleteObject, FF_SWISS, FW_NORMAL, GetMonitorInfoW, HFONT, InvalidateRect,
+            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow, OUT_DEFAULT_PRECIS,
         };
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::System::Registry::{
@@ -123,14 +124,15 @@ pub mod win_gui {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, BS_GROUPBOX,
             BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW,
-            DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW, GetSystemMetrics,
-            GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW,
-            MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MSG, MessageBoxW, PostQuitMessage, RegisterClassExW,
-            SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-            SetWindowTextW, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-            WM_DPICHANGED, WM_SETFONT, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX,
-            WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+            DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
+            GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, IDC_ARROW, IMAGE_ICON,
+            LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MSG,
+            MessageBoxW, PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+            SW_HIDE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+            SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+            TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_SETFONT,
+            WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_GROUP, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+            WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
         };
 
         pub const WM_BRIDGE_WAKE: u32 = WM_APP + 1;
@@ -323,6 +325,34 @@ pub mod win_gui {
                     flags,
                 );
                 InvalidateRect(hwnd, null(), 1);
+            }
+        }
+
+        unsafe fn center_window(hwnd: HWND) {
+            let mut pt = POINT { x: 0, y: 0 };
+            let hmon = unsafe {
+                if GetCursorPos(&mut pt) != 0 {
+                    MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+                } else {
+                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                }
+            };
+            let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if unsafe { GetMonitorInfoW(hmon, &mut mi) } == 0 {
+                return;
+            }
+            let work = mi.rcWork;
+            let mut win = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if unsafe { GetWindowRect(hwnd, &mut win) } == 0 {
+                return;
+            }
+            let w = win.right - win.left;
+            let h = win.bottom - win.top;
+            let x = work.left + ((work.right - work.left - w) / 2);
+            let y = work.top + ((work.bottom - work.top - h) / 2);
+            unsafe {
+                SetWindowPos(hwnd, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
 
@@ -1282,9 +1312,11 @@ pub mod win_gui {
                             sync_ui_from_vm(state);
                         }
                         if bridge.show_requested.swap(false, Ordering::AcqRel) {
+                            unsafe { center_window(hwnd) };
                             let dpi = unsafe { GetDpiForWindow(hwnd).max(96) };
                             if dpi != current_window_dpi() {
                                 unsafe { apply_dpi_layout(hwnd, state, dpi, None) };
+                                unsafe { center_window(hwnd) };
                             }
                             unsafe {
                                 ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -1508,6 +1540,7 @@ pub mod win_gui {
                     rect.bottom - rect.top,
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                center_window(hwnd);
 
                 let font = create_ui_font();
                 let routing = SharedRoutingMapping::open_or_create().ok();
