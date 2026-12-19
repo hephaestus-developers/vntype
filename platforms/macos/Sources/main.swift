@@ -2,7 +2,6 @@ import Cocoa
 import InputMethodKit
 
 /// Điểm vào khởi tạo dịch vụ `IMKServer` và bộ theo dõi tệp cấu hình `kqueue` trên macOS.
-@main
 enum VNTypeMacMain {
     static var server: IMKServer?
 
@@ -17,3 +16,5 @@ enum VNTypeMacMain {
         NSApplication.shared.run()
     }
 }
+
+VNTypeMacMain.main()

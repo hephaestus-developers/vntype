@@ -65,9 +65,10 @@ struct PreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             GroupBox("Điều khiển") {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                    GridRow {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 12) {
                         Text("Bảng mã:")
+                            .frame(width: 76, alignment: .leading)
                         Picker("", selection: $charset) {
                             ForEach(charsets, id: \.key) { item in
                                 Text(item.name).tag(item.key)
@@ -76,8 +77,9 @@ struct PreferencesView: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GridRow {
+                    HStack(alignment: .center, spacing: 12) {
                         Text("Kiểu gõ:")
+                            .frame(width: 76, alignment: .leading)
                         Picker("", selection: $inputMethod) {
                             Text("Telex").tag("telex")
                             Text("Simple Telex").tag("simple_telex")
@@ -87,8 +89,9 @@ struct PreferencesView: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GridRow {
+                    HStack(alignment: .center, spacing: 12) {
                         Text("Đặt dấu:")
+                            .frame(width: 76, alignment: .leading)
                         Picker("", selection: $toneStyle) {
                             Text("Mới (hoà, thuý)").tag("new")
                             Text("Cũ (hòa, thúy)").tag("old")
@@ -96,6 +99,7 @@ struct PreferencesView: View {
                         .pickerStyle(.radioGroup)
                         .horizontalRadioGroupLayout()
                         .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(8)
